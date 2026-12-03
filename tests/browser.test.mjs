@@ -609,10 +609,23 @@ cases.push({
     await page.waitForTimeout(150);
     assert(await page.evaluate(() => !document.body.classList.contains('sidebar-collapsed')), 'Sidebar expands cleanly');
 
-    // 2. Goals & Milestones view: configure title, target, collected, toggles, multi-target & custom milestone
+    // 2. Goals & Milestones view: verify single-row Apple header geometry & obsidian glass default theme
     await page.locator('#nav-goals').click();
     await page.waitForTimeout(250);
-    await page.fill('#goalTitleIn', 'Billing hari ini');
+    const hdrGeo = await page.evaluate(() => {
+      const head = document.querySelector('#view-goals .view-head');
+      const sub = head.querySelector('.view-sub').getBoundingClientRect();
+      const seg = head.querySelector('.segmented').getBoundingClientRect();
+      return {
+        segHeight: Math.round(seg.height),
+        noOverlap: sub.right <= seg.left - 8,
+        sameRow: Math.abs(head.querySelector('.view-title').getBoundingClientRect().top - seg.top) < 36,
+      };
+    });
+    assert(hdrGeo.segHeight <= 44, `Goals header segmented control stays single-row (${hdrGeo.segHeight}px)`);
+    assert(hdrGeo.noOverlap, 'Goals subtitle never collides with right segmented tabs');
+
+    await page.fill('#goalTitleIn', 'Stream Goal');
     await page.fill('#goalTargetIn', '250');
     await page.locator('#goalSaveTargetBtn').click();
     await page.waitForTimeout(200);
@@ -623,8 +636,11 @@ cases.push({
     await page.locator('#goalShowPctChk').check();
     await page.waitForTimeout(250);
     const livePreviewTxt = await page.locator('#goalLivePreviewBox').textContent();
-    assert(livePreviewTxt.includes('Billing hari ini'), 'Live Goal Preview shows updated title');
+    assert(livePreviewTxt.includes('Stream Goal'), 'Live Goal Preview shows updated title');
     assert(livePreviewTxt.includes('10%'), 'Live Goal Preview shows 10% when Show Percentage enabled');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(100);
+    await page.screenshot({ path: path.join(evDir, '23a-goals-progress-dark.png') });
 
     // Test Calculate & Set with All Time preset
     await page.locator('[data-goal-preset="all"]').click();
@@ -644,6 +660,13 @@ cases.push({
     await page.waitForTimeout(300);
     assert((await page.locator('#goalMsList').innerHTML()).includes('Nyanyi 1 Lagu Request'), 'Custom milestone added and rendered');
     await page.screenshot({ path: path.join(evDir, '23-goals-milestones-dark.png') });
+
+    // Also inspect Light Mode Goals & Progress visually
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.locator('[data-goal-tab="progress"]').click();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(evDir, '23b-goals-progress-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
 
     // Check accessibility on Goals & Milestones view
     let a11y = await page.evaluate(ACCESSIBILITY_PROBE);

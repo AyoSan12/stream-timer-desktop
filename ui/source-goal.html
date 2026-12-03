@@ -27,7 +27,7 @@
 <script>window.__INITIAL_GOAL__ = __GOAL_INIT_JSON__;</script>
 <script type="module">
 const qs = new URLSearchParams(window.location.search);
-const requestedId = qs.get('id') || window.__INITIAL_GOAL__?.goalId || '';
+const requestedId = qs.get('id') || qs.get('goal') || window.__INITIAL_GOAL__?.goalId || '';
 const scopeQs = new URLSearchParams();
 if (qs.get('profile')) scopeQs.set('profile', qs.get('profile'));
 if (qs.get('token')) scopeQs.set('token', qs.get('token'));
@@ -93,13 +93,13 @@ function render() {
 
   stage.dataset.pos = s.position || 'bottom-left';
   const rawOp = Number(s.opacity);
-  const op = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 95;
+  const op = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 92;
   card.classList.toggle('is-frameless', op === 0);
-  card.style.background = op === 0 ? 'transparent' : hexToRgba(s.cardBg || '#3728d6', (op / 100).toFixed(2));
+  card.style.background = op === 0 ? 'transparent' : hexToRgba(s.cardBg || '#1d1d1f', (op / 100).toFixed(2));
   card.style.width = `${Math.min(1000, Math.max(280, Number(s.widthPx) || 540))}px`;
   card.style.color = s.textColor || '#ffffff';
 
-  const accent = s.accentColor || '#ffd60a';
+  const accent = s.accentColor || '#2997ff';
   const isShowAllMulti = goal.mode === 'multi' && s.multiDisplayMode === 'show_all' && Array.isArray(goal.milestones) && goal.milestones.length > 0;
 
   if (isShowAllMulti) {

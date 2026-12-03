@@ -398,12 +398,15 @@ cases.push({
   fn() {
     const rates = { ...BASELINE_RATES_PER_USD, USD: 1, IDR: 16000 };
 
-    // 1. Default goal seeded for IDR has clean rounded milestones
+    // 1. Default goal seeded for IDR has clean rounded milestones & unified obsidian glass overlay style
     const defIdr = buildDefaultGoal('IDR', rates);
     eq(defIdr.goalId, 'goal-default', 'default goal ID');
     eq(defIdr.mode, 'single', 'defaults to single-target mode');
     eq(defIdr.targetAmount, 250000, 'IDR default target = 250,000');
     eq(defIdr.milestones.length, 3, '3 starter milestones seeded');
+    eq(defIdr.barStyle.themePreset, 'midnight', 'default Goal Bar uses unified midnight obsidian theme');
+    eq(defIdr.barStyle.cardBg, '#1d1d1f', 'default Goal Bar matches Timer Overlay obsidian cardBg');
+    eq(defIdr.barStyle.accentColor, '#2997ff', 'default Goal Bar matches Timer Overlay accentColor');
 
     // 2. Currency-code vs symbol formatting ("IDR 2.500" vs "Rp 2.500")
     eq(formatGoalAmount(2500, 'IDR', { showCurrencyCode: true }), 'IDR 2.500', 'showCurrencyCode=true -> IDR 2.500');

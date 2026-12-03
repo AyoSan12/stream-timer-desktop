@@ -20,11 +20,11 @@ const ALLOWED_POS = new Set(['bottom-left', 'bottom-right', 'top-left', 'top-rig
 const ALLOWED_THEME = new Set(['midnight', 'indigo', 'emerald', 'crimson', 'frameless']);
 
 export const GOAL_THEME_PRESETS = {
-  midnight:  { cardBg: '#16161a', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#48484a' },
-  indigo:    { cardBg: '#3728d6', accentColor: '#ffd60a', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#8e8ea0' },
+  midnight:  { cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#636366' },
   emerald:   { cardBg: '#0c261b', accentColor: '#30d158', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#486055' },
   crimson:   { cardBg: '#2b1218', accentColor: '#ff453a', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#6b454d' },
-  frameless: { cardBg: '#16161a', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#6e6e73' },
+  indigo:    { cardBg: '#2b2478', accentColor: '#ffd60a', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#8e8ea0' },
+  frameless: { cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#6e6e73' },
 };
 
 export const DEFAULT_BAR_STYLE = {
@@ -37,11 +37,11 @@ export const DEFAULT_BAR_STYLE = {
   bgMode: 'transparent',
   bgColor: '#00ff00',
   position: 'bottom-left',
-  themePreset: 'indigo',
-  cardBg: '#3728d6',
-  accentColor: '#ffd60a',
+  themePreset: 'midnight',
+  cardBg: '#1d1d1f',
+  accentColor: '#2997ff',
   textColor: '#ffffff',
-  opacity: 95,
+  opacity: 92,
   widthPx: 540,
 };
 
@@ -59,11 +59,11 @@ export const DEFAULT_BOARD_STYLE = {
   bgColor: '#00ff00',
   position: 'top-left',
   themePreset: 'midnight',
-  cardBg: '#16161a',
+  cardBg: '#1d1d1f',
   accentColor: '#2997ff',
   textColor: '#ffffff',
   doneColor: '#30d158',
-  pendingColor: '#48484a',
+  pendingColor: '#636366',
   opacity: 92,
   widthPx: 340,
 };

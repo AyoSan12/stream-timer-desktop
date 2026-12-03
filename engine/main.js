@@ -490,16 +490,16 @@ function renderObsGoalHtml(targetProfile, url) {
   }
   const s = goal?.barStyle || {
     bgMode: 'transparent', bgColor: '#00ff00', position: 'bottom-left',
-    cardBg: '#3728d6', accentColor: '#ffd60a', textColor: '#ffffff', opacity: 95, widthPx: 540,
+    cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff', opacity: 92, widthPx: 540,
     hideProgressBar: false, hideAmount: false, showPercentage: false, showCurrencyCode: true,
     showPayoutEquivalent: false, multiDisplayMode: 'active_only',
   };
   const bgMode = ['dark', 'transparent', 'chroma', 'color'].includes(s.bgMode) ? s.bgMode : 'transparent';
   const bgInlineStyle = bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(s.bgColor || '') ? ` style="background:${s.bgColor};"` : '';
   const pos = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center'].includes(s.position) ? s.position : 'bottom-left';
-  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 95;
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 92;
   const cardClass = op === 0 ? 'goal-card is-frameless' : 'goal-card';
-  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#3728d6', (op / 100).toFixed(2))};`;
+  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#1d1d1f', (op / 100).toFixed(2))};`;
   const cardStyle = `${cardBgStyle}width:${Math.min(1000, Math.max(280, Number(s.widthPx) || 540))}px;color:${escHtmlAttr(s.textColor || '#ffffff')};`;
   const cur = goal?.baseCurrency || targetProfile?.baseCurrency || 'USD';
   const pr = goal?.progress || { collectedAmount: 0, activeTarget: 0, pct: 0, activeMilestone: null };
@@ -525,7 +525,7 @@ function renderObsGoalHtml(targetProfile, url) {
     __GOAL_PCT_HIDDEN__: (!s.showPercentage || pr.activeTarget <= 0) ? ' hidden' : '',
     __GOAL_PCT__: escHtmlAttr(pctTxt),
     __GOAL_BAR_HIDDEN__: s.hideProgressBar ? ' hidden' : '',
-    __GOAL_FILL_STYLE__: `width:${pr.pct}%;background:${escHtmlAttr(s.accentColor || '#ffd60a')};`,
+    __GOAL_FILL_STYLE__: `width:${pr.pct}%;background:${escHtmlAttr(s.accentColor || '#2997ff')};`,
     __GOAL_INIT_JSON__: bootJson,
   };
   let html = tpl;
@@ -546,7 +546,7 @@ function renderObsMilestonesHtml(targetProfile, url) {
   }
   const s = goal?.boardStyle || {
     layout: 'vertical', bgMode: 'transparent', bgColor: '#00ff00', position: 'top-left',
-    cardBg: '#16161a', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#48484a',
+    cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#636366',
     opacity: 92, widthPx: 340, showTitle: true, showTotal: true, showCompleted: true, showProgressBar: true,
     showAmount: true, showCurrencyCode: true, maxVisible: 5,
   };
@@ -555,7 +555,7 @@ function renderObsMilestonesHtml(targetProfile, url) {
   const pos = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center'].includes(s.position) ? s.position : 'top-left';
   const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 92;
   const cardClass = `ms-card${op === 0 ? ' is-frameless' : ''}${s.layout === 'compact' ? ' is-compact' : ''}`;
-  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#16161a', (op / 100).toFixed(2))};`;
+  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#1d1d1f', (op / 100).toFixed(2))};`;
   const cardStyle = `${cardBgStyle}width:${Math.min(760, Math.max(260, Number(s.widthPx) || 340))}px;color:${escHtmlAttr(s.textColor || '#ffffff')};`;
   const cur = goal?.baseCurrency || targetProfile?.baseCurrency || 'USD';
   const pr = goal?.progress || { collectedAmount: 0, pct: 0 };

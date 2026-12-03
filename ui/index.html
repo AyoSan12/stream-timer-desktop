@@ -602,129 +602,126 @@
       <div class="view-head">
         <div>
           <h1 class="view-title">Goals &amp; Milestones</h1>
-          <p class="view-sub">Live donation progress bars, multi-target ladders, and custom milestone challenges for OBS.</p>
+          <p class="view-sub">Live donation progress bars, multi-target ladders, and custom milestone challenges.</p>
         </div>
-        <div class="btn-row">
-          <select id="goalSelect" class="scope-pill-select" aria-label="Select goal"></select>
-          <button id="goalNewBtn" type="button" class="btn btn-pill btn-sm">+ New Goal</button>
-          <button id="goalDeleteBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Delete</button>
-          <div class="segmented" role="tablist" aria-label="Goal sections">
-            <button type="button" class="seg-btn active" data-goal-tab="progress">Goal &amp; Progress</button>
-            <button type="button" class="seg-btn" data-goal-tab="milestones">Custom Milestones</button>
-          </div>
+        <div class="segmented" role="tablist" aria-label="Goal sections">
+          <button type="button" class="seg-btn active" data-goal-tab="progress">Goal &amp; Progress</button>
+          <button type="button" class="seg-btn" data-goal-tab="milestones">Custom Milestones</button>
         </div>
       </div>
 
-      <!-- Live Goal Bar Preview Card (Always visible at top for instant WYSIWYG feedback!) -->
-      <section class="card" style="margin-bottom:14px;">
-        <div class="card-head" style="margin-bottom:10px;">
-          <div class="btn-row">
-            <h2 class="card-title">Live Goal Preview</h2>
-            <span id="goalAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
-          </div>
-          <div class="btn-row">
-            <button id="goalCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy Goal OBS URL</button>
-            <button id="goalOpenObsBtn" type="button" class="btn btn-link btn-sm">Customize in OBS Studio →</button>
-          </div>
+      <!-- Unified Scope & Actions Toolbar (matches Finance view architecture) -->
+      <div class="fin-scope-bar">
+        <div class="btn-row">
+          <select id="goalSelect" class="scope-pill-select" aria-label="Select goal"></select>
+          <span id="goalScopeMeta" class="helper-text">Single Target · Auto-tracking</span>
         </div>
-        <div id="goalLivePreviewStage" class="goal-preview-stage">
-          <div id="goalLivePreviewBox"></div>
+        <div class="btn-row">
+          <button id="goalNewBtn" type="button" class="btn btn-pill btn-sm">+ New Goal</button>
+          <button id="goalDeleteBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Delete</button>
+          <button id="goalCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy OBS URL</button>
+          <button id="goalOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm">OBS Studio →</button>
         </div>
+      </div>
+
+      <!-- Obsidian Hero Stage (matches Timer hero & Timer Overlay design language) -->
+      <section class="goal-hero" aria-label="Live goal overlay preview">
+        <div class="goal-hero-head">
+          <div class="btn-row">
+            <span class="goal-hero-kicker">LIVE OVERLAY PREVIEW</span>
+            <span id="goalModeBadge" class="pill">Single Target</span>
+          </div>
+          <span id="goalAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+        </div>
+        <div id="goalLivePreviewBox" class="goal-hero-stage"></div>
       </section>
 
-      <!-- Sub-tab 1: Goal & Progress (matches Tako/Saweria clarity + Apple craft) -->
+      <!-- Sub-tab 1: Goal & Progress (Balanced 2-column native layout) -->
       <div id="goalPanelProgress" class="grid-2">
-        <div class="stack">
-          <section class="card">
-            <div class="card-head">
-              <h2 class="card-title">General Settings</h2>
-              <span id="goalModeBadge" class="pill">Single Target</span>
-            </div>
-            <div class="stack-sm">
-              <label class="field">Title
-                <input id="goalTitleIn" type="text" maxlength="80" placeholder="e.g. Billing hari ini">
-              </label>
-              <label class="toggle-row">
-                <span>Multi-Target Mode</span>
-                <input id="goalMultiChk" type="checkbox">
-              </label>
-              <p class="helper-text">Enable multi-target mode to line up several milestone targets at once. When one target is reached, progress automatically continues to the next target.</p>
-              <label id="goalMultiDispWrap" class="field" hidden>Multi-Target Display
-                <select id="goalMultiDispSel">
-                  <option value="active_only">Active Target Only (auto-advances to next milestone)</option>
-                  <option value="show_all">Show All Targets at Once</option>
-                </select>
-              </label>
-            </div>
-          </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Goal Setup</h2>
+          </div>
+          <div class="stack-sm">
+            <label class="field">Title
+              <input id="goalTitleIn" type="text" maxlength="80" placeholder="e.g. Donation Goal">
+            </label>
 
-          <section class="card">
-            <div class="card-head"><h2 class="card-title">Customization &amp; Behavior</h2></div>
-            <div class="stack-sm">
-              <label class="toggle-row"><span>Hide Progress Bar</span><input id="goalHideBarChk" type="checkbox"></label>
-              <label class="toggle-row"><span>Hide Amount</span><input id="goalHideAmtChk" type="checkbox"></label>
-              <label class="toggle-row"><span>Show Percentage</span><input id="goalShowPctChk" type="checkbox"></label>
-              <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input id="goalShowCodeChk" type="checkbox" checked></label>
-              <label id="goalShowPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Currency Equivalent</span><input id="goalShowPayoutChk" type="checkbox"></label>
-            </div>
-          </section>
-        </div>
-
-        <div class="stack">
-          <section class="card">
-            <div class="card-head">
-              <h2 class="card-title">Amount Collected</h2>
-              <button id="goalResetAmtBtn" type="button" class="btn btn-link btn-sm" style="color:var(--danger);">Reset to 0</button>
-            </div>
-            <div class="stack-sm">
-              <label class="toggle-row">
-                <span>Auto-increment with every incoming gift</span>
-                <input id="goalAutoTrackChk" type="checkbox" checked>
-              </label>
-              <div class="btn-row" style="align-items:end;width:100%;">
-                <label class="field" style="flex:1;"><span id="goalCollectedLbl">Amount Collected</span>
-                  <input id="goalCollectedIn" type="number" min="0" step="any" value="0">
-                </label>
-                <button id="goalSaveAmtBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Amount</button>
-              </div>
-              <hr class="hairline">
-              <p class="section-kicker">Set Amount Based on Donations</p>
-              <p class="helper-text">Calculate total donations received since a date &amp; time, then set it as the amount collected.</p>
-              <div class="btn-row">
-                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="active_session">Active Cycle</button>
-                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="today">Today 00:00</button>
-                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="month">This Month</button>
-                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="all">All Time</button>
-              </div>
-              <div class="row-2">
-                <label class="field">From Date<input id="goalFromDate" type="date"></label>
-                <label class="field">Hours<input id="goalFromTime" type="time" value="00:00"></label>
-              </div>
-              <button id="goalCalcSetBtn" type="button" class="btn btn-dark btn-pill btn-full">Calculate &amp; Set</button>
-            </div>
-          </section>
-
-          <section id="goalSingleTargetCard" class="card">
-            <div class="card-head"><h2 class="card-title">Target</h2></div>
-            <div class="stack-sm">
+            <div id="goalSingleTargetCard" class="stack-sm">
               <div class="btn-row" style="align-items:end;width:100%;">
                 <label class="field" style="flex:1;"><span id="goalTargetLbl">Target Amount</span>
                   <input id="goalTargetIn" type="number" min="0" step="any" value="250000">
                 </label>
                 <button id="goalSaveTargetBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Target</button>
               </div>
-              <p class="helper-text">Enter 0 to remove the milestone target and run as an open counter.</p>
+              <p class="helper-text">Enter 0 to remove the target and run as an open counter.</p>
             </div>
-          </section>
 
-          <section id="goalMultiSummaryCard" class="card" hidden>
-            <div class="card-head">
-              <h2 class="card-title">Active Milestone Ladder</h2>
-              <button id="goalJumpMsBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
+            <div id="goalMultiSummaryCard" class="stack-sm" hidden>
+              <div class="btn-row" style="justify-content:space-between;width:100%;">
+                <span class="section-kicker" style="margin:0;">Active Milestone Ladder</span>
+                <button id="goalJumpMsBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
+              </div>
+              <div id="goalMultiSummaryList" class="stack-sm"></div>
             </div>
-            <div id="goalMultiSummaryList" class="stack-sm"></div>
-          </section>
-        </div>
+
+            <hr class="hairline">
+
+            <label class="toggle-row">
+              <span>Multi-Target Mode</span>
+              <input id="goalMultiChk" type="checkbox">
+            </label>
+            <p class="helper-text">Line up several milestone targets. When one is reached, progress automatically advances to the next.</p>
+            <label id="goalMultiDispWrap" class="field" hidden>Multi-Target Display
+              <select id="goalMultiDispSel">
+                <option value="active_only">Active Target Only (auto-advances)</option>
+                <option value="show_all">Show All Targets at Once</option>
+              </select>
+            </label>
+
+            <hr class="hairline">
+
+            <p class="section-kicker">Overlay Display</p>
+            <label class="toggle-row"><span>Hide Progress Bar</span><input id="goalHideBarChk" type="checkbox"></label>
+            <label class="toggle-row"><span>Hide Amount</span><input id="goalHideAmtChk" type="checkbox"></label>
+            <label class="toggle-row"><span>Show Percentage</span><input id="goalShowPctChk" type="checkbox"></label>
+            <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input id="goalShowCodeChk" type="checkbox" checked></label>
+            <label id="goalShowPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Equivalent</span><input id="goalShowPayoutChk" type="checkbox"></label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Amount Collected</h2>
+            <button id="goalResetAmtBtn" type="button" class="btn btn-link btn-sm" style="color:var(--danger);">Reset to 0</button>
+          </div>
+          <div class="stack-sm">
+            <label class="toggle-row">
+              <span>Auto-increment with every incoming gift</span>
+              <input id="goalAutoTrackChk" type="checkbox" checked>
+            </label>
+            <div class="btn-row" style="align-items:end;width:100%;">
+              <label class="field" style="flex:1;"><span id="goalCollectedLbl">Amount Collected</span>
+                <input id="goalCollectedIn" type="number" min="0" step="any" value="0">
+              </label>
+              <button id="goalSaveAmtBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Amount</button>
+            </div>
+            <hr class="hairline">
+            <p class="section-kicker">Recalculate from Donations</p>
+            <p class="helper-text">Sum donations received since a date and time, then apply the total to this goal.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="active_session">Active Cycle</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="today">Today 00:00</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="month">This Month</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="all">All Time</button>
+            </div>
+            <div class="row-2">
+              <label class="field">From Date<input id="goalFromDate" type="date"></label>
+              <label class="field">Hours<input id="goalFromTime" type="time" value="00:00"></label>
+            </div>
+            <button id="goalCalcSetBtn" type="button" class="btn btn-dark btn-pill btn-full">Calculate &amp; Set</button>
+          </div>
+        </section>
       </div>
 
       <!-- Sub-tab 2: Custom Milestones (Donogoals Challenge List) -->
@@ -1155,19 +1152,19 @@
             </div>
             <label class="field">Style Preset
               <select id="ogTheme">
-                <option value="indigo">Royal Indigo (Vibrant Goal Bar)</option>
-                <option value="midnight">Midnight Glass (Apple Dark)</option>
+                <option value="midnight">Obsidian Glass (Matches Timer Overlay)</option>
+                <option value="frameless">Minimal Frameless (0% Card Box)</option>
                 <option value="emerald">Emerald Glow</option>
                 <option value="crimson">Crimson Pulse</option>
-                <option value="frameless">Minimal Frameless (0% Card Box)</option>
+                <option value="indigo">Royal Indigo</option>
               </select>
             </label>
             <div class="row-2">
-              <label class="field">Card Color<input id="ogCardBg" type="color" value="#3728d6" style="height:37px;padding:3px;cursor:pointer;"></label>
-              <label class="field">Progress Accent<input id="ogAccent" type="color" value="#ffd60a" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Card Color<input id="ogCardBg" type="color" value="#1d1d1f" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Progress Accent<input id="ogAccent" type="color" value="#2997ff" style="height:37px;padding:3px;cursor:pointer;"></label>
             </div>
             <div class="row-2">
-              <label class="field">Card Opacity (%)<input id="ogOpacity" type="number" min="0" max="100" value="95"></label>
+              <label class="field">Card Opacity (%)<input id="ogOpacity" type="number" min="0" max="100" value="92"></label>
               <label class="field">Bar Width (px)<input id="ogWidth" type="number" min="280" max="1000" value="540"></label>
             </div>
           </div>
@@ -1226,7 +1223,7 @@
               </label>
             </div>
             <div class="row-2">
-              <label class="field">Card Color<input id="omCardBg" type="color" value="#16161a" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Card Color<input id="omCardBg" type="color" value="#1d1d1f" style="height:37px;padding:3px;cursor:pointer;"></label>
               <label class="field">Accent Color<input id="omAccent" type="color" value="#2997ff" style="height:37px;padding:3px;cursor:pointer;"></label>
             </div>
             <div class="row-2">

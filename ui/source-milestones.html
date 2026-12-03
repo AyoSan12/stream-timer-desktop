@@ -23,7 +23,7 @@
 <script>window.__INITIAL_MILESTONES__ = __MS_INIT_JSON__;</script>
 <script type="module">
 const qs = new URLSearchParams(window.location.search);
-const requestedId = qs.get('id') || window.__INITIAL_MILESTONES__?.goalId || '';
+const requestedId = qs.get('id') || qs.get('goal') || window.__INITIAL_MILESTONES__?.goalId || '';
 const scopeQs = new URLSearchParams();
 if (qs.get('profile')) scopeQs.set('profile', qs.get('profile'));
 if (qs.get('token')) scopeQs.set('token', qs.get('token'));

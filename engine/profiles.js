@@ -294,6 +294,34 @@ export function createProfileStore(dataDir = defaultDataDir()) {
         now,
       );
     }
+
+    // One-time upgrade for untouched v1.1.0 indigo factory default -> native obsidian glass matching Timer Overlay
+    db.exec('CREATE TABLE IF NOT EXISTS profile_migration (key TEXT PRIMARY KEY, applied_at_ms INTEGER NOT NULL);');
+    const mig = db.prepare('SELECT key FROM profile_migration WHERE key = ?').get('goal_obsidian_v111');
+    if (!mig) {
+      const rows = db.prepare('SELECT goal_id, bar_style_json, board_style_json FROM stream_goal').all();
+      const upd = db.prepare('UPDATE stream_goal SET bar_style_json = ?, board_style_json = ?, updated_at_ms = ? WHERE goal_id = ?');
+      for (const r of rows) {
+        let bs = null;
+        let ms = null;
+        try { bs = JSON.parse(r.bar_style_json || '{}'); } catch { bs = {}; }
+        try { ms = JSON.parse(r.board_style_json || '{}'); } catch { ms = {}; }
+        let changed = false;
+        if (bs.themePreset === 'indigo' && bs.cardBg === '#3728d6' && bs.accentColor === '#ffd60a' && Number(bs.opacity) === 95) {
+          bs.themePreset = 'midnight';
+          bs.cardBg = '#1d1d1f';
+          bs.accentColor = '#2997ff';
+          bs.opacity = 92;
+          changed = true;
+        }
+        if (ms.themePreset === 'midnight' && ms.cardBg === '#16161a') {
+          ms.cardBg = '#1d1d1f';
+          changed = true;
+        }
+        if (changed) upd.run(JSON.stringify(bs), JSON.stringify(ms), now, r.goal_id);
+      }
+      db.prepare('INSERT OR IGNORE INTO profile_migration (key, applied_at_ms) VALUES (?, ?)').run('goal_obsidian_v111', now);
+    }
   }
 
   function openProfileDb(profileId) {

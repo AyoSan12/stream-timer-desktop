@@ -1919,11 +1919,11 @@ async function loadOverlay() {
 // -------------------------------------------------- Goals & Milestones ------
 
 const GOAL_THEME_MAP = {
-  midnight:  { cardBg: '#16161a', accentColor: '#2997ff', opacity: 92 },
-  indigo:    { cardBg: '#3728d6', accentColor: '#ffd60a', opacity: 95 },
-  emerald:   { cardBg: '#0c261b', accentColor: '#30d158', opacity: 94 },
-  crimson:   { cardBg: '#2b1218', accentColor: '#ff453a', opacity: 94 },
-  frameless: { cardBg: '#16161a', accentColor: '#2997ff', opacity: 0 },
+  midnight:  { cardBg: '#1d1d1f', accentColor: '#2997ff', opacity: 92 },
+  emerald:   { cardBg: '#0c261b', accentColor: '#30d158', opacity: 92 },
+  crimson:   { cardBg: '#2b1218', accentColor: '#ff453a', opacity: 92 },
+  indigo:    { cardBg: '#2b2478', accentColor: '#ffd60a', opacity: 92 },
+  frameless: { cardBg: '#1d1d1f', accentColor: '#2997ff', opacity: 0 },
 };
 
 const GOAL_ZERO_DEC = new Set(['IDR', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'UGX', 'RWF', 'ISK', 'HUF', 'KMF', 'GNF', 'XOF', 'XAF']);
@@ -1976,11 +1976,11 @@ function renderGoalBarPreviewHtml(g) {
   const pr = g.progress || { collectedAmount: 0, activeTarget: 0, pct: 0 };
   const cur = g.baseCurrency || getCurrency();
   const showCode = s.showCurrencyCode !== false;
-  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 95;
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 92;
   const bgStyle = op === 0
     ? 'background:transparent;border-color:transparent;box-shadow:none;'
-    : `background:${hexToRgbaCss(s.cardBg || '#3728d6', (op / 100).toFixed(2))};`;
-  const accent = s.accentColor || '#ffd60a';
+    : `background:${hexToRgbaCss(s.cardBg || '#1d1d1f', (op / 100).toFixed(2))};`;
+  const accent = s.accentColor || '#2997ff';
   const textClr = s.textColor || '#ffffff';
 
   const isShowAll = g.mode === 'multi' && s.multiDisplayMode === 'show_all' && Array.isArray(g.milestones) && g.milestones.length > 0;
@@ -2011,14 +2011,14 @@ function renderGoalBarPreviewHtml(g) {
       : `<span style="color:${escHtml(accent)};">${escHtml(colStr)}</span>`
   );
   const pctHtml = s.showPercentage && pr.activeTarget > 0
-    ? `<span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.16);">${pr.pct}%</span>`
+    ? `<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.12);">${pr.pct}%</span>`
     : '';
   const payHtml = s.showPayoutEquivalent && g.payoutCurrency && pr.payoutCollected !== null
-    ? `<div style="font-family:var(--font-mono);font-size:11px;opacity:0.8;text-align:right;margin-top:-4px;">≈ ${escHtml(fmtGoalMoney(pr.payoutCollected, g.payoutCurrency, showCode))}${pr.payoutActiveTarget ? ` / ${escHtml(fmtGoalMoney(pr.payoutActiveTarget, g.payoutCurrency, showCode))}` : ''}</div>`
+    ? `<div style="font-family:var(--font-mono);font-size:11px;opacity:0.68;text-align:right;margin-top:-4px;">≈ ${escHtml(fmtGoalMoney(pr.payoutCollected, g.payoutCurrency, showCode))}${pr.payoutActiveTarget ? ` / ${escHtml(fmtGoalMoney(pr.payoutActiveTarget, g.payoutCurrency, showCode))}` : ''}</div>`
     : '';
   const barHtml = s.hideProgressBar
     ? ''
-    : `<div style="height:10px;border-radius:999px;background:rgba(255,255,255,0.22);overflow:hidden;"><div style="height:100%;width:${pr.pct}%;background:${pr.allReached ? '#30d158' : escHtml(accent)};border-radius:999px;transition:width 360ms ease;"></div></div>`;
+    : `<div style="height:8px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;"><div style="height:100%;width:${pr.pct}%;background:${pr.allReached ? '#30d158' : escHtml(accent)};border-radius:999px;transition:width 360ms ease;"></div></div>`;
 
   return `<div class="goal-preview-bar" style="${bgStyle}color:${escHtml(textClr)};">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;">
@@ -2111,10 +2111,10 @@ function renderObsGoalAndMsPreviews() {
   if ($('obsGoalRevealBtn')) $('obsGoalRevealBtn').textContent = obsGoalRevealed ? 'Hide URL' : 'Show Full URL';
   if ($('ogBg')) $('ogBg').value = bs.bgMode || 'transparent';
   if ($('ogPos')) $('ogPos').value = bs.position || 'bottom-left';
-  if ($('ogTheme')) $('ogTheme').value = bs.themePreset || 'indigo';
-  if ($('ogCardBg')) $('ogCardBg').value = bs.cardBg || '#3728d6';
-  if ($('ogAccent')) $('ogAccent').value = bs.accentColor || '#ffd60a';
-  if ($('ogOpacity')) $('ogOpacity').value = String(bs.opacity ?? 95);
+  if ($('ogTheme')) $('ogTheme').value = bs.themePreset || 'midnight';
+  if ($('ogCardBg')) $('ogCardBg').value = bs.cardBg || '#1d1d1f';
+  if ($('ogAccent')) $('ogAccent').value = bs.accentColor || '#2997ff';
+  if ($('ogOpacity')) $('ogOpacity').value = String(bs.opacity ?? 92);
   if ($('ogWidth')) $('ogWidth').value = String(bs.widthPx || 540);
 
   const ms = g.boardStyle || {};
@@ -2126,7 +2126,7 @@ function renderObsGoalAndMsPreviews() {
   if ($('omMax')) $('omMax').value = String(ms.maxVisible || 5);
   if ($('omBg')) $('omBg').value = ms.bgMode || 'transparent';
   if ($('omPos')) $('omPos').value = ms.position || 'top-left';
-  if ($('omCardBg')) $('omCardBg').value = ms.cardBg || '#16161a';
+  if ($('omCardBg')) $('omCardBg').value = ms.cardBg || '#1d1d1f';
   if ($('omAccent')) $('omAccent').value = ms.accentColor || '#2997ff';
   if ($('omOpacity')) $('omOpacity').value = String(ms.opacity ?? 92);
   if ($('omWidth')) $('omWidth').value = String(ms.widthPx || 340);
@@ -2156,6 +2156,11 @@ function renderGoalsUi() {
   if ($('goalLivePreviewBox')) $('goalLivePreviewBox').innerHTML = renderGoalBarPreviewHtml(g);
 
   const isMulti = g.mode === 'multi';
+  if ($('goalScopeMeta')) {
+    const modeLabel = isMulti ? `Multi-Target (${pr.unlockedCount}/${pr.totalMilestones})` : 'Single Target';
+    const trackLabel = g.autoTrack !== false ? 'Auto-tracking' : 'Manual only';
+    $('goalScopeMeta').textContent = `${modeLabel} · ${trackLabel}`;
+  }
   if ($('goalModeBadge')) {
     $('goalModeBadge').textContent = isMulti ? `Multi-Target (${pr.unlockedCount}/${pr.totalMilestones})` : 'Single Target';
     $('goalModeBadge').className = isMulti ? 'pill pill-accent' : 'pill';
