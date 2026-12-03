@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stream Timer | OBS Control Dock</title>
+<link rel="stylesheet" href="/dock.css">
+</head>
+<body>
+<main class="dock-root">
+  <header class="dock-head">
+    <span class="dock-brand"><span id="dockLiveDot" class="dock-dot"></span><span id="dockProfName">Stream Timer</span></span>
+    <span id="dockStatePill" class="dock-pill">PAUSED</span>
+  </header>
+
+  <section class="dock-card" aria-label="Timer Controls">
+    <div id="dockClock" class="dock-clock" role="timer">00:00:00</div>
+    <div class="dock-btn-grid">
+      <button id="dockToggleBtn" type="button" class="dock-btn is-primary">Resume</button>
+      <button id="dockRushBtn" type="button" class="dock-btn" style="grid-column:span 2;">Rush: Off</button>
+      <button type="button" class="dock-btn" data-dock-add="60">+1m</button>
+      <button type="button" class="dock-btn" data-dock-add="300">+5m</button>
+      <button type="button" class="dock-btn" data-dock-sub="60">-1m</button>
+      <button type="button" class="dock-btn" data-dock-sub="300">-5m</button>
+    </div>
+  </section>
+
+  <section class="dock-card" aria-label="Goals & Milestones">
+    <div class="dock-card-head">
+      <span class="dock-kicker">Goals &amp; Milestones</span>
+      <span id="dockGoalPct" class="dock-pill">0%</span>
+    </div>
+    <select id="dockGoalSelect" class="dock-select" aria-label="Active goal" hidden></select>
+    <div class="dock-row">
+      <strong id="dockGoalTitle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Donation Goal</strong>
+      <span id="dockGoalNums" class="dock-mono">0 / 0</span>
+    </div>
+    <div class="dock-track"><div id="dockGoalFill" class="dock-fill" style="width:0%;"></div></div>
+    <div id="dockMsList" class="dock-ms-list"></div>
+    <div class="dock-quick-add">
+      <input id="dockGoalAddIn" class="dock-input" type="number" step="any" placeholder="Quick +Amount" aria-label="Quick add goal amount">
+      <button id="dockGoalAddBtn" type="button" class="dock-btn" style="white-space:nowrap;padding:6px 10px;">+ Add</button>
+    </div>
+  </section>
+
+  <section class="dock-card" aria-label="Latest Activity">
+    <div class="dock-card-head">
+      <span class="dock-kicker">Latest Gifts</span>
+      <span id="dockFeedCount" style="font-size:11px;color:var(--muted);">Live</span>
+    </div>
+    <div id="dockFeed" class="dock-feed"></div>
+  </section>
+</main>
+<script>window.__INITIAL_DOCK__ = __DOCK_INIT_JSON__;</script>
+<script type="module">
+import { applySnapshot, remainingAt, formatSeconds, formatClock } from '/js/timer-client.js';
+import { createTimerLink } from '/js/timer-link.js';
+
+const qs = new URLSearchParams(window.location.search);
+const scopeQs = new URLSearchParams();
+if (qs.get('profile')) scopeQs.set('profile', qs.get('profile'));
+if (qs.get('token')) scopeQs.set('token', qs.get('token'));
+const scopeSuffix = scopeQs.toString() ? `?${scopeQs.toString()}` : '';
+
+const ZERO_DEC = new Set(['IDR', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'UGX', 'RWF', 'ISK', 'HUF', 'KMF', 'GNF', 'XOF', 'XAF']);
+function fmtAmt(val, cur) {
+  const c = String(cur || 'USD').toUpperCase();
+  const dec = ZERO_DEC.has(c) ? 0 : 2;
+  const loc = c === 'IDR' ? 'id-ID' : 'en-US';
+  try {
+    return new Intl.NumberFormat(loc, { style: 'currency', currency: c, minimumFractionDigits: dec, maximumFractionDigits: dec }).format(Number(val) || 0).replace(/\u00a0/g, ' ');
+  } catch {
+    return `${c} ${(Number(val) || 0).toFixed(dec)}`;
+  }
+}
+
+function esc(v) {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const init = window.__INITIAL_DOCK__ || {};
+let snap = init.snapshot ? applySnapshot(null, init.snapshot, performance.now()) : null;
+let overlay = init.overlay || { rushOn: false, rushLv: 1 };
+let goals = Array.isArray(init.goals) ? init.goals : [];
+let selectedGoalId = goals[0]?.goalId || '';
+let recentDonations = Array.isArray(init.recentDonations) ? init.recentDonations : [];
+let baseCurrency = init.profile?.baseCurrency || 'USD';
+let knownAppVersion = null;
+
+if (init.profile?.name) document.getElementById('dockProfName').textContent = init.profile.name;
+
+async function postApi(path, body, method = 'POST') {
+  const res = await fetch(`${path}${scopeSuffix}`, {
+    method,
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.ok ? res.json().catch(() => null) : null;
+}
+
+function renderOverlayControls() {
+  const rushBtn = document.getElementById('dockRushBtn');
+  rushBtn.textContent = overlay.rushOn ? `Rush: Lv.${overlay.rushLv || 1}` : 'Rush: Off';
+  rushBtn.classList.toggle('is-rush', Boolean(overlay.rushOn));
+}
+
+function renderGoals() {
+  const sel = document.getElementById('dockGoalSelect');
+  sel.hidden = goals.length <= 1;
+  sel.replaceChildren();
+  for (const g of goals) sel.append(new Option(g.title, g.goalId));
+  if (selectedGoalId && goals.some((g) => g.goalId === selectedGoalId)) sel.value = selectedGoalId;
+  else if (goals[0]) { selectedGoalId = goals[0].goalId; sel.value = selectedGoalId; }
+
+  const g = goals.find((x) => x.goalId === selectedGoalId) || goals[0];
+  if (!g) return;
+  const pr = g.progress || { collectedAmount: 0, activeTarget: 0, pct: 0 };
+  const cur = g.baseCurrency || baseCurrency;
+  document.getElementById('dockGoalTitle').textContent = g.title;
+  document.getElementById('dockGoalPct').textContent = pr.activeTarget > 0 ? `${pr.pct}%` : 'Open';
+  document.getElementById('dockGoalNums').textContent = pr.activeTarget > 0
+    ? `${fmtAmt(pr.collectedAmount, cur)} / ${fmtAmt(pr.activeTarget, cur)}`
+    : fmtAmt(pr.collectedAmount, cur);
+  const fill = document.getElementById('dockGoalFill');
+  fill.style.width = `${pr.pct}%`;
+  fill.style.background = pr.allReached ? '#30d158' : (g.barStyle?.accentColor || '#0a84ff');
+
+  const msBox = document.getElementById('dockMsList');
+  msBox.replaceChildren();
+  if (g.mode === 'multi' && Array.isArray(g.milestones) && g.milestones.length) {
+    for (const m of g.milestones.slice(0, 4)) {
+      const row = document.createElement('div');
+      row.className = `dock-ms-item${m.reached ? ' is-done' : ''}`;
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${m.reached ? '✓ ' : '• '}${esc(m.label)}</span><span class="dock-mono">${esc(fmtAmt(m.amount, cur))}</span>`;
+      msBox.append(row);
+    }
+  }
+}
+
+function renderFeed() {
+  const box = document.getElementById('dockFeed');
+  box.replaceChildren();
+  if (!recentDonations.length) {
+    box.innerHTML = '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:6px 0;">Waiting for live gifts…</div>';
+    return;
+  }
+  for (const d of recentDonations.slice(0, 4)) {
+    const row = document.createElement('div');
+    row.className = 'dock-feed-item';
+    row.innerHTML = `<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(d.gifterName)}</strong><span class="dock-mono" style="color:var(--success);flex-shrink:0;">${esc(fmtAmt(d.grossAmount, baseCurrency))}</span>`;
+    box.append(row);
+  }
+}
+
+async function refreshFeed() {
+  try {
+    const res = await fetch(`/api/donations${scopeSuffix}${scopeSuffix ? '&' : '?'}limit=6`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.baseCurrency) baseCurrency = data.baseCurrency;
+      recentDonations = data.donations || [];
+      renderFeed();
+    }
+  } catch { /* ignore */ }
+}
+
+document.getElementById('dockToggleBtn').addEventListener('click', () => postApi('/api/command/toggle', {}));
+document.getElementById('dockRushBtn').addEventListener('click', async () => {
+  overlay.rushOn = !overlay.rushOn;
+  renderOverlayControls();
+  await postApi('/api/overlay-config', { rushOn: overlay.rushOn }, 'PUT');
+});
+document.querySelectorAll('[data-dock-add]').forEach((b) => {
+  b.addEventListener('click', () => postApi('/api/command', { type: 'add', amountMs: Number(b.dataset.dockAdd) * 1000 }));
+});
+document.querySelectorAll('[data-dock-sub]').forEach((b) => {
+  b.addEventListener('click', () => postApi('/api/command', { type: 'subtract', amountMs: Number(b.dataset.dockSub) * 1000 }));
+});
+document.getElementById('dockGoalSelect').addEventListener('change', (e) => {
+  selectedGoalId = e.target.value;
+  renderGoals();
+});
+document.getElementById('dockGoalAddBtn').addEventListener('click', async () => {
+  const inp = document.getElementById('dockGoalAddIn');
+  const amt = Number(inp.value);
+  if (!Number.isFinite(amt) || amt === 0 || !selectedGoalId) return;
+  const res = await postApi(`/api/goals/${encodeURIComponent(selectedGoalId)}`, { addAmount: amt }, 'PUT');
+  if (res?.goals) { goals = res.goals; renderGoals(); }
+  inp.value = '';
+});
+
+renderOverlayControls();
+renderGoals();
+renderFeed();
+
+const streamQs = new URLSearchParams(scopeQs);
+streamQs.set('role', 'obs');
+streamQs.set('widget', 'dock');
+const link = createTimerLink({
+  streamUrl: `/api/stream?${streamQs.toString()}`,
+  stateUrl: `/api/state${scopeSuffix}`,
+  onHello: (info) => {
+    if (knownAppVersion && info?.appVersion && info.appVersion !== knownAppVersion) {
+      window.location.reload();
+      return;
+    }
+    if (info?.appVersion) knownAppVersion = info.appVersion;
+  },
+  onFreshness: (ok) => {
+    document.getElementById('dockLiveDot').classList.toggle('is-off', !ok);
+  },
+  onFrame: (next) => { snap = next; },
+  onOverlay: (cfg) => { overlay = { ...overlay, ...cfg }; renderOverlayControls(); },
+  onGoals: (payload) => {
+    if (payload?.baseCurrency) baseCurrency = payload.baseCurrency;
+    if (Array.isArray(payload?.goals)) { goals = payload.goals; renderGoals(); }
+  },
+  onActivity: () => refreshFeed(),
+});
+link.start();
+
+function tick() {
+  const rem = remainingAt(snap, performance.now());
+  document.getElementById('dockClock').textContent = formatClock(formatSeconds(rem ?? 0));
+  const running = snap && snap.state === 'running';
+  document.getElementById('dockToggleBtn').textContent = running ? 'Pause' : 'Resume';
+  const pill = document.getElementById('dockStatePill');
+  pill.textContent = overlay.rushOn ? `RUSH LV.${overlay.rushLv || 1}` : (running ? 'RUNNING' : 'PAUSED');
+  pill.classList.toggle('is-rush', Boolean(overlay.rushOn));
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

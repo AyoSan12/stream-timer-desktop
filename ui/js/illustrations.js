@@ -70,3 +70,39 @@ export const OBS_GUIDE_SVG = `
   <text x="469" y="72" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700" font-family="JetBrains Mono, monospace">02:45:00</text>
   <text x="469" y="88" text-anchor="middle" fill="#30d158" font-size="9" font-weight="600" font-family="Inter, sans-serif">0 ms Drift</text>
 </svg>`;
+
+export const OBS_DOCK_GUIDE_SVG = `
+<svg viewBox="0 0 540 132" fill="none" xmlns="http://www.w3.org/2000/svg" class="guide-svg" role="img" aria-label="OBS Custom Browser Dock setup diagram">
+  <rect x="1" y="1" width="538" height="130" rx="16" fill="var(--surface)" stroke="var(--border-soft)" stroke-width="1.5"/>
+  <rect x="1" y="1" width="538" height="26" rx="16" fill="var(--bg)"/>
+  <line x1="1" y1="27" x2="539" y2="27" stroke="var(--border-soft)"/>
+  <text x="20" y="18" fill="var(--muted)" font-size="9.5" font-weight="600" font-family="Inter, sans-serif">OBS Studio:  File   Edit   View</text>
+  <rect x="164" y="5" width="44" height="17" rx="5" fill="rgba(0,113,227,0.16)" stroke="#0071e3"/>
+  <text x="186" y="17" text-anchor="middle" fill="#0071e3" font-size="9.5" font-weight="700" font-family="Inter, sans-serif">Docks</text>
+
+  <rect x="16" y="38" width="154" height="80" rx="10" fill="var(--bg)" stroke="var(--border-soft)"/>
+  <text x="28" y="57" fill="var(--muted)" font-size="9.5" font-weight="700" font-family="Inter, sans-serif">1. OPEN DOCKS MENU</text>
+  <rect x="26" y="67" width="134" height="26" rx="6" fill="rgba(0,113,227,0.12)" stroke="#0071e3"/>
+  <text x="93" y="84" text-anchor="middle" fill="#0071e3" font-size="10" font-weight="600" font-family="Inter, sans-serif">Custom Browser Docks…</text>
+  <text x="28" y="108" fill="var(--muted)" font-size="9" font-family="Inter, sans-serif">Built into OBS (no plugin)</text>
+
+  <path d="M178 78h16" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M190 74l4 4-4 4" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="202" y="38" width="166" height="80" rx="10" fill="var(--bg)" stroke="var(--border-soft)"/>
+  <text x="214" y="57" fill="var(--muted)" font-size="9.5" font-weight="700" font-family="Inter, sans-serif">2. PASTE DOCK URL</text>
+  <rect x="212" y="65" width="146" height="20" rx="5" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="219" y="78" fill="var(--fg)" font-size="9" font-family="Inter, sans-serif">Name: Stream Timer</text>
+  <rect x="212" y="90" width="146" height="20" rx="5" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="219" y="103" fill="var(--fg)" font-size="8.5" font-family="JetBrains Mono, monospace">127.0.0.1/dock?token=…</text>
+
+  <path d="M376 78h16" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M388 74l4 4-4 4" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="400" y="38" width="124" height="80" rx="10" fill="#111114" stroke="var(--border-soft)"/>
+  <text x="412" y="55" fill="#2997ff" font-size="8.5" font-weight="700" font-family="Inter, sans-serif">3. LIVE OBS DOCK</text>
+  <text x="462" y="76" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="700" font-family="JetBrains Mono, monospace">01:30:00</text>
+  <rect x="412" y="84" width="100" height="5" rx="2.5" fill="rgba(255,255,255,0.16)"/>
+  <rect x="412" y="84" width="64" height="5" rx="2.5" fill="#ffd60a"/>
+  <text x="462" y="106" text-anchor="middle" fill="#30d158" font-size="8.5" font-weight="600" font-family="Inter, sans-serif">Timer + Goals Live</text>
+</svg>`;

@@ -114,6 +114,7 @@ applyStyle();
 
 const streamQs = new URLSearchParams(obsScopeQs);
 streamQs.set('role', 'obs');
+streamQs.set('widget', 'timer');
 const link = createTimerLink({
   streamUrl: `/api/stream?${streamQs.toString()}`,
   stateUrl: `/api/state${obsScopeSuffix}`,

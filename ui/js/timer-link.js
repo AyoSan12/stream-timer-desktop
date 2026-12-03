@@ -8,6 +8,7 @@ export function createTimerLink({
   onFrame,
   onFreshness,
   onOverlay,
+  onGoals,
   onActivity,
   onProfileChanged,
   onHello,
@@ -60,6 +61,9 @@ export function createTimerLink({
     });
     es.addEventListener('overlay', (ev) => {
       try { if (typeof onOverlay === 'function') onOverlay(JSON.parse(ev.data)); } catch { /* ignore */ }
+    });
+    es.addEventListener('goals', (ev) => {
+      try { if (typeof onGoals === 'function') onGoals(JSON.parse(ev.data)); } catch { /* ignore */ }
     });
     es.addEventListener('activity', (ev) => {
       try { if (typeof onActivity === 'function') onActivity(JSON.parse(ev.data)); } catch { /* ignore */ }

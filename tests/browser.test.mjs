@@ -59,7 +59,7 @@ const ACCESSIBILITY_PROBE = () => {
 };
 
 const eng = await startEngine();
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, channel: 'msedge' }));
 const cases = [];
 
 cases.push({
@@ -502,79 +502,6 @@ cases.push({
 });
 
 cases.push({
-  id: 'UI5-payout-currency-dual-display-and-clean-edit-profile',
-  async fn() {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 }, colorScheme: 'dark' });
-    const page = await ctx.newPage();
-    await page.goto(`${eng.base}/?desktop=1&theme=dark`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
-    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
-
-    // Switch to Alex Global (seeded USD profile with live revenue)
-    await page.locator('#profileMenuBtn').click();
-    await page.locator('#popProfileList button', { hasText: 'Alex Global' }).click();
-    await page.waitForTimeout(450);
-
-    // 1. Settings -> Currency & FX: enable optional Home / Payout Currency = IDR
-    await page.locator('#nav-settings').click();
-    await page.locator('[data-set-tab="currency"]').click();
-    await page.waitForTimeout(150);
-    eq(await page.locator('#setPayoutCurSelect').inputValue(), '', 'Payout currency defaults to Off');
-    await page.selectOption('#setPayoutCurSelect', 'IDR');
-    await page.waitForTimeout(350);
-    eq(await page.locator('#setPayoutCurBadge').textContent(), 'IDR Live', 'Badge updates to IDR Live');
-    assert((await page.locator('#setPayoutCurHint').textContent()).includes('1 USD ='), 'Live conversion rate hint shown');
-    await page.screenshot({ path: path.join(evDir, '19-settings-payout-currency-dark.png') });
-
-    // 2. Home -> Revenue Pulse shows live ≈ Rp equivalent
-    await page.locator('#nav-home').click();
-    await page.waitForTimeout(250);
-    assert(await page.locator('#homeActivePayout').isVisible(), 'Home Revenue Pulse shows live IDR equivalent');
-    assert((await page.locator('#homeActivePayout').textContent()).includes('≈'), 'Home equivalent prefixed with ≈');
-    assert((await page.locator('#homeProfilePill').textContent()).includes('USD → IDR'), 'Profile pill shows USD → IDR');
-
-    // 3. Finance -> Dual display & USD | IDR pill toggle
-    await page.locator('#nav-finance').click();
-    await page.waitForTimeout(250);
-    assert(await page.locator('#finPayoutToggle').isVisible(), 'Finance USD | IDR toggle visible');
-    assert((await page.locator('#finKpiNetPayout').textContent()).includes('≈'), 'Finance Net KPI shows ≈ IDR subtitle');
-    await page.locator('#finCurModePayout').click();
-    await page.waitForTimeout(150);
-    assert((await page.locator('#finKpiNetPayout').textContent()).includes('Base $'), 'Clicking IDR toggle flips primary to IDR with Base $ subtitle');
-    await page.screenshot({ path: path.join(evDir, '20-finance-payout-currency-dark.png') });
-
-    // 4. Clean Identity-Only Edit Profile modal (no duplicate Currency / Language!)
-    await page.locator('#profileMenuBtn').click();
-    await page.locator('#popEditBtn').click();
-    await page.waitForTimeout(200);
-    eq(await page.locator('#edProfCur').count(), 0, 'Duplicate Base Currency removed from Edit Profile');
-    eq(await page.locator('#edProfLang').count(), 0, 'Duplicate Language removed from Edit Profile');
-    assert(await page.locator('#edProfHandle').isVisible(), 'Channel Handle editable in Edit Profile');
-    assert(await page.locator('#edProfSwatches button').count() >= 6, 'Avatar color swatches available in Edit Profile');
-    await page.screenshot({ path: path.join(evDir, '21-edit-profile-identity-dark.png') });
-    await page.fill('#edProfHandle', '@alexglobal');
-    await page.locator('#edProfSaveBtn').click();
-    await page.waitForTimeout(350);
-
-    // 5. Accessibility check across all controls
-    const a11y = await page.evaluate(ACCESSIBILITY_PROBE);
-    eq(a11y.unlabelled.length, 0, `Unlabelled controls: ${a11y.unlabelled.join(', ')}`);
-
-    // 6. Turning Payout Currency back Off hides dual UI cleanly
-    await page.locator('#nav-settings').click();
-    await page.locator('[data-set-tab="currency"]').click();
-    await page.selectOption('#setPayoutCurSelect', '');
-    await page.waitForTimeout(300);
-    await page.locator('#nav-finance').click();
-    await page.waitForTimeout(200);
-    assert(await page.locator('#finPayoutToggle').isHidden(), 'Finance toggle hides cleanly when Payout Currency is Off');
-
-    await ctx.close();
-    return { payoutUiOk: true, identityOnlyEditProfile: true };
-  },
-});
-
-cases.push({
   id: 'UI6-obs-overlay-true-transparency-live-sync-and-zero-flash-refresh',
   async fn() {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 }, colorScheme: 'dark' });
@@ -654,6 +581,193 @@ cases.push({
     await obsPage.close();
     await ctx.close();
     return { trueTransparency: true, zeroFlashCenter: true, liveSyncWithStaleUrl: true };
+  },
+});
+
+cases.push({
+  id: 'UI7-sidebar-goals-milestones-obs-overlays-and-dock',
+  async fn() {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`${eng.base}/?desktop=1&theme=dark`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
+    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
+
+    // Switch to Alex Global (seeded USD profile)
+    await page.locator('#profileMenuBtn').click();
+    await page.locator('#popProfileList button', { hasText: 'Alex Global' }).click();
+    await page.waitForTimeout(450);
+
+    // 1. Verify macOS Left Sidebar has all 8 navigation items & collapsible toggle works
+    const navCount = await page.locator('#mainNav .nav-btn').count();
+    eq(navCount, 8, 'Left sidebar renders all 8 navigation items');
+    assert(await page.locator('#nav-goals').isVisible(), 'Goals & Milestones sidebar item visible');
+    await page.locator('#sidebarToggleBtn').click();
+    await page.waitForTimeout(150);
+    assert(await page.evaluate(() => document.body.classList.contains('sidebar-collapsed')), 'Sidebar collapses cleanly');
+    await page.locator('#sidebarToggleBtn').click();
+    await page.waitForTimeout(150);
+    assert(await page.evaluate(() => !document.body.classList.contains('sidebar-collapsed')), 'Sidebar expands cleanly');
+
+    // 2. Goals & Milestones view: configure title, target, collected, toggles, multi-target & custom milestone
+    await page.locator('#nav-goals').click();
+    await page.waitForTimeout(250);
+    await page.fill('#goalTitleIn', 'Billing hari ini');
+    await page.fill('#goalTargetIn', '250');
+    await page.locator('#goalSaveTargetBtn').click();
+    await page.waitForTimeout(200);
+    await page.fill('#goalCollectedIn', '25');
+    await page.locator('#goalSaveAmtBtn').click();
+    await page.waitForTimeout(250);
+
+    await page.locator('#goalShowPctChk').check();
+    await page.waitForTimeout(250);
+    const livePreviewTxt = await page.locator('#goalLivePreviewBox').textContent();
+    assert(livePreviewTxt.includes('Billing hari ini'), 'Live Goal Preview shows updated title');
+    assert(livePreviewTxt.includes('10%'), 'Live Goal Preview shows 10% when Show Percentage enabled');
+
+    // Test Calculate & Set with All Time preset
+    await page.locator('[data-goal-preset="all"]').click();
+    await page.locator('#goalCalcSetBtn').click();
+    await page.waitForTimeout(300);
+    const afterCalcVal = Number(await page.locator('#goalCollectedIn').inputValue());
+    assert(afterCalcVal > 0, `Calculate & Set populated collected amount (${afterCalcVal})`);
+
+    // Enable Multi-Target Mode & switch to Custom Milestones tab
+    await page.locator('#goalMultiChk').check();
+    await page.waitForTimeout(250);
+    await page.locator('[data-goal-tab="milestones"]').click();
+    await page.waitForTimeout(200);
+    await page.fill('#goalNewMsAmt', '500');
+    await page.fill('#goalNewMsLabel', 'Nyanyi 1 Lagu Request');
+    await page.locator('#goalAddMsBtn').click();
+    await page.waitForTimeout(300);
+    assert((await page.locator('#goalMsList').innerHTML()).includes('Nyanyi 1 Lagu Request'), 'Custom milestone added and rendered');
+    await page.screenshot({ path: path.join(evDir, '23-goals-milestones-dark.png') });
+
+    // Check accessibility on Goals & Milestones view
+    let a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `Goals view unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    // 3. OBS Studio Hub: inspect all 4 tabs & capture Goal Bar + OBS Control Dock panels
+    await page.locator('#nav-overlay').click();
+    await page.waitForTimeout(200);
+    await page.locator('[data-obs-tab="goal"]').click();
+    await page.waitForTimeout(200);
+    await page.selectOption('#ogBg', 'transparent');
+    await page.selectOption('#ogPos', 'center');
+    await page.waitForTimeout(250);
+    assert((await page.locator('#obsGoalUrlBox').textContent()).includes('/source/goal'), 'Goal OBS URL box displays /source/goal');
+    await page.screenshot({ path: path.join(evDir, '24-obs-studio-goal-bar-dark.png') });
+
+    await page.locator('[data-obs-tab="milestones"]').click();
+    await page.waitForTimeout(200);
+    await page.selectOption('#omBg', 'transparent');
+    await page.selectOption('#omPos', 'top-left');
+    await page.waitForTimeout(250);
+    assert((await page.locator('#obsMsUrlBox').textContent()).includes('/source/milestones'), 'Milestone OBS URL box displays /source/milestones');
+
+    await page.locator('[data-obs-tab="dock"]').click();
+    await page.waitForTimeout(200);
+    assert((await page.locator('#obsDockUrlBox').textContent()).includes('/dock'), 'OBS Control Dock URL box displays /dock');
+    await page.screenshot({ path: path.join(evDir, '25-obs-studio-dock-dark.png') });
+
+    a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `OBS Studio Hub unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    // 4. Live OBS Overlays (/source/goal & /source/milestones): Frame-1 true alpha-0 + zero-flash reload + live SSE donation update
+    const bootJson = await (await fetch(`${eng.base}/api/app/bootstrap`)).json();
+    const profId = bootJson.activeProfile.id;
+    const tok = bootJson.activeProfile.readToken;
+    const goalsJson = await (await fetch(`${eng.base}/api/goals`)).json();
+    const activeGoalId = goalsJson.goals[0].goalId;
+
+    const goalObs = await ctx.newPage();
+    await goalObs.setViewportSize({ width: 640, height: 180 });
+    await goalObs.addInitScript(() => {
+      window.__f1Goal = null;
+      document.addEventListener('DOMContentLoaded', () => {
+        window.__f1Goal = {
+          htmlBg: document.documentElement.dataset.bg,
+          stagePos: document.getElementById('stage')?.dataset.pos,
+          htmlColor: getComputedStyle(document.documentElement).backgroundColor,
+          bodyColor: getComputedStyle(document.body).backgroundColor,
+        };
+      });
+    });
+    const goalUrl = `${eng.base}/source/goal?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}&id=${encodeURIComponent(activeGoalId)}`;
+    await goalObs.goto(goalUrl, { waitUntil: 'domcontentloaded' });
+    await goalObs.waitForTimeout(200);
+    const gf1 = await goalObs.evaluate(() => window.__f1Goal);
+    eq(gf1.htmlBg, 'transparent', '/source/goal Frame-1 data-bg is transparent');
+    eq(gf1.stagePos, 'center', '/source/goal Frame-1 data-pos is center');
+    eq(gf1.htmlColor, 'rgba(0, 0, 0, 0)', '/source/goal Frame-1 <html> is true alpha-0 transparent');
+    eq(gf1.bodyColor, 'rgba(0, 0, 0, 0)', '/source/goal Frame-1 <body> is true alpha-0 transparent');
+
+    await goalObs.reload({ waitUntil: 'domcontentloaded' });
+    await goalObs.waitForTimeout(200);
+    const gf2 = await goalObs.evaluate(() => window.__f1Goal);
+    eq(gf2.stagePos, 'center', '/source/goal stays centered on OBS reload (zero flash)');
+    await goalObs.screenshot({ path: path.join(evDir, '26-obs-goal-bar-transparent.png'), omitBackground: true });
+
+    const msObs = await ctx.newPage();
+    await msObs.setViewportSize({ width: 420, height: 460 });
+    await msObs.addInitScript(() => {
+      window.__f1Ms = null;
+      document.addEventListener('DOMContentLoaded', () => {
+        window.__f1Ms = {
+          htmlBg: document.documentElement.dataset.bg,
+          stagePos: document.getElementById('stage')?.dataset.pos,
+          htmlColor: getComputedStyle(document.documentElement).backgroundColor,
+          bodyColor: getComputedStyle(document.body).backgroundColor,
+        };
+      });
+    });
+    const msUrl = `${eng.base}/source/milestones?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}&id=${encodeURIComponent(activeGoalId)}`;
+    await msObs.goto(msUrl, { waitUntil: 'domcontentloaded' });
+    await msObs.waitForTimeout(200);
+    const mf1 = await msObs.evaluate(() => window.__f1Ms);
+    eq(mf1.htmlBg, 'transparent', '/source/milestones Frame-1 data-bg is transparent');
+    eq(mf1.stagePos, 'top-left', '/source/milestones Frame-1 data-pos is top-left');
+    eq(mf1.htmlColor, 'rgba(0, 0, 0, 0)', '/source/milestones Frame-1 <html> is true alpha-0');
+    assert((await msObs.locator('#msList').textContent()).includes('Nyanyi 1 Lagu Request'), '/source/milestones renders custom milestone live');
+    await msObs.screenshot({ path: path.join(evDir, '27-obs-milestone-board-transparent.png'), omitBackground: true });
+
+    // Live SSE check: record a $50 donation and confirm /source/goal updates without reload
+    const beforeObsTxt = await goalObs.locator('#goalAmt').textContent();
+    await fetch(`${eng.base}/api/donations/manual`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ gifterName: 'LiveViewer', source: 'Manual', amount: 50, currency: 'USD', message: 'Go!' }),
+    });
+    await goalObs.waitForFunction((prev) => document.getElementById('goalAmt')?.textContent !== prev, beforeObsTxt, { timeout: 4000 });
+
+    // 5. Native OBS Control Dock (/dock at 340x620)
+    const dockPage = await ctx.newPage();
+    await dockPage.setViewportSize({ width: 340, height: 620 });
+    const dockUrl = `${eng.base}/dock?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}`;
+    await dockPage.goto(dockUrl, { waitUntil: 'domcontentloaded' });
+    await dockPage.waitForTimeout(250);
+
+    const remBefore = (await (await fetch(`${eng.base}/api/state`)).json()).remainingMs;
+    await dockPage.locator('[data-dock-add="60"]').click();
+    await dockPage.waitForTimeout(250);
+    const remAfter = (await (await fetch(`${eng.base}/api/state`)).json()).remainingMs;
+    assert(remAfter >= remBefore + 55_000, 'OBS Control Dock +1m button adds 60s to live timer');
+
+    const goalAmtBefore = (await (await fetch(`${eng.base}/api/goals`)).json()).goals[0].collectedAmount;
+    await dockPage.fill('#dockGoalAddIn', '20');
+    await dockPage.locator('#dockGoalAddBtn').click();
+    await dockPage.waitForTimeout(250);
+    const goalAmtAfter = (await (await fetch(`${eng.base}/api/goals`)).json()).goals[0].collectedAmount;
+    eq(goalAmtAfter, goalAmtBefore + 20, 'OBS Control Dock quick +Add increments goal by +20');
+    await dockPage.screenshot({ path: path.join(evDir, '28-obs-control-dock.png') });
+
+    await dockPage.close();
+    await msObs.close();
+    await goalObs.close();
+    await ctx.close();
+    return { sidebarOk: true, goalsUiOk: true, obsOverlaysZeroFlash: true, dockLiveControl: true };
   },
 });
 

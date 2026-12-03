@@ -16,6 +16,11 @@ import {
   buildDefaultFinanceConfig, sanitizeFinanceConfig,
   resolveFinanceChannelKey, calculateFinanceBreakdown, buildFinanceReport,
 } from './finance.js';
+import {
+  buildDefaultGoal, buildStarterMilestones, sanitizeBarStyle,
+  sanitizeBoardStyle, sanitizeMilestones, computeGoalProgress,
+} from './goals.js';
+import { roundCurrency } from './fx.js';
 import { DEFAULT_OVERLAY_CONFIG } from './profiles.js';
 import { nowMs } from './clock.js';
 
@@ -146,6 +151,16 @@ export function executeCommand(db, command, opId, requestHash, donation = null, 
          (event_id, provider, gross_amount, currency, credit_ms, applied_at_ms, payload_json)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       ).run(opId, donation.provider, donation.grossAmount, baseCurrency, donation.creditMs, now, JSON.stringify(storedPayload));
+
+      const incAmt = Number(donation.grossAmount) || 0;
+      if (incAmt > 0) {
+        const trackedGoals = db.prepare('SELECT goal_id, collected_amount FROM stream_goal WHERE auto_track = 1').all();
+        const updGoal = db.prepare('UPDATE stream_goal SET collected_amount = ?, updated_at_ms = ? WHERE goal_id = ?');
+        for (const g of trackedGoals) {
+          const nextAmt = roundCurrency((Number(g.collected_amount) || 0) + incAmt, baseCurrency);
+          updGoal.run(nextAmt, now, g.goal_id);
+        }
+      }
     }
 
     if (changed) {
@@ -221,7 +236,7 @@ export function resetAddedCounter(db) {
   return { creditResetAtMs: watermark, stats: readDonationHistory(db, { limit: 1 }).stats };
 }
 
-export function deleteDonations(db, { eventIds, subtractFromTimer = false, opId = null }) {
+export function deleteDonations(db, { eventIds, subtractFromTimer = false, opId = null, baseCurrency = 'USD' }) {
   const ids = [...new Set(eventIds.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))];
   if (ids.length === 0) {
     return { deletedCount: 0, removedCreditMs: 0, subtractedFromTimer: false, changed: false, snapshot: null, stats: readDonationHistory(db, { limit: 1 }).stats };
@@ -230,7 +245,7 @@ export function deleteDonations(db, { eventIds, subtractFromTimer = false, opId 
     const now = nowMs();
     const placeholders = ids.map(() => '?').join(',');
     const rows = db.prepare(
-      `SELECT event_id, credit_ms FROM donation_event WHERE deleted_at_ms IS NULL AND event_id IN (${placeholders})`,
+      `SELECT event_id, credit_ms, gross_amount, applied_at_ms FROM donation_event WHERE deleted_at_ms IS NULL AND event_id IN (${placeholders})`,
     ).all(...ids);
     if (rows.length === 0) {
       return { deletedCount: 0, removedCreditMs: 0, subtractedFromTimer: false, changed: false, snapshot: null, stats: readDonationHistory(db, { limit: 1 }).stats };
@@ -239,6 +254,21 @@ export function deleteDonations(db, { eventIds, subtractFromTimer = false, opId 
     const removedCreditMs = rows.reduce((s, r) => s + Math.max(0, Number(r.credit_ms) || 0), 0);
     const fp = foundIds.map(() => '?').join(',');
     db.prepare(`UPDATE donation_event SET deleted_at_ms = ? WHERE event_id IN (${fp})`).run(now, ...foundIds);
+
+    // Undo auto-tracked goal contributions for deleted rows that occurred on/after each goal's since_ms
+    const trackedGoals = db.prepare('SELECT goal_id, collected_amount, since_ms FROM stream_goal WHERE auto_track = 1').all();
+    const updGoal = db.prepare('UPDATE stream_goal SET collected_amount = ?, updated_at_ms = ? WHERE goal_id = ?');
+    for (const g of trackedGoals) {
+      const gSince = Number(g.since_ms) || 0;
+      let sub = 0;
+      for (const r of rows) {
+        if ((Number(r.applied_at_ms) || 0) >= gSince) sub += Math.max(0, Number(r.gross_amount) || 0);
+      }
+      if (sub > 0) {
+        const nextAmt = Math.max(0, roundCurrency((Number(g.collected_amount) || 0) - sub, baseCurrency));
+        updGoal.run(nextAmt, now, g.goal_id);
+      }
+    }
 
     let snapshot = null;
     let changed = false;
@@ -656,6 +686,15 @@ export function resolveUnmatchedYoutubeLevel(
         updatedEvents += 1;
       }
 
+      if (grossDelta !== 0) {
+        const trackedGoals = db.prepare('SELECT goal_id, collected_amount FROM stream_goal WHERE auto_track = 1').all();
+        const updGoal = db.prepare('UPDATE stream_goal SET collected_amount = ?, updated_at_ms = ? WHERE goal_id = ?');
+        for (const g of trackedGoals) {
+          const nextAmt = Math.max(0, roundCurrency((Number(g.collected_amount) || 0) + grossDelta, baseCurrency));
+          updGoal.run(nextAmt, now, g.goal_id);
+        }
+      }
+
       if (applyTimerDelta && timerDeltaMs > 0) {
         const curState = readState(db);
         const applied = applyCommand(curState, { type: 'add', amountMs: timerDeltaMs }, now);
@@ -687,6 +726,226 @@ export function resolveUnmatchedYoutubeLevel(
       changed,
       snapshot,
       unmatched: readUnmatchedYoutubeLevels(db, nextRules),
+    };
+  });
+}
+
+// -------------------------------------------- Donation Goals & Milestones ---
+
+function mapGoalRow(row, baseCurrency, ratesPerUsd, opts = {}) {
+  let milestones = [];
+  let barStyle = {};
+  let boardStyle = {};
+  try { milestones = JSON.parse(row.milestones_json || '[]'); } catch { milestones = []; }
+  try { barStyle = JSON.parse(row.bar_style_json || '{}'); } catch { barStyle = {}; }
+  try { boardStyle = JSON.parse(row.board_style_json || '{}'); } catch { boardStyle = {}; }
+
+  const raw = {
+    goalId: row.goal_id,
+    title: row.title || 'Donation Goal',
+    mode: row.mode === 'multi' ? 'multi' : 'single',
+    collectedAmount: Math.max(0, roundCurrency(Number(row.collected_amount) || 0, baseCurrency)),
+    targetAmount: Math.max(0, roundCurrency(Number(row.target_amount) || 0, baseCurrency)),
+    autoTrack: Number(row.auto_track) !== 0,
+    sinceMs: Number(row.since_ms) || 0,
+    milestones: sanitizeMilestones(milestones, baseCurrency),
+    barStyle: sanitizeBarStyle(barStyle),
+    boardStyle: sanitizeBoardStyle(boardStyle),
+    sortOrder: Number(row.sort_order) || 0,
+    updatedAtMs: Number(row.updated_at_ms) || 0,
+  };
+  return computeGoalProgress(raw, baseCurrency, { payoutCurrency: opts.payoutCurrency || null, ratesPerUsd });
+}
+
+function ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd) {
+  const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM stream_goal').get();
+  if (!cnt || Number(cnt.cnt) === 0) {
+    const def = buildDefaultGoal(baseCurrency, ratesPerUsd);
+    const now = nowMs();
+    db.prepare(
+      `INSERT OR IGNORE INTO stream_goal (
+        goal_id, title, mode, collected_amount, target_amount, auto_track, since_ms,
+        milestones_json, bar_style_json, board_style_json, sort_order, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      def.goalId, def.title, def.mode, def.collectedAmount, def.targetAmount,
+      def.autoTrack ? 1 : 0, def.sinceMs, JSON.stringify(def.milestones),
+      JSON.stringify(def.barStyle), JSON.stringify(def.boardStyle), def.sortOrder, now,
+    );
+  }
+}
+
+export function readGoals(db, baseCurrency, ratesPerUsd, opts = {}) {
+  ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd);
+  const rows = db.prepare('SELECT * FROM stream_goal ORDER BY sort_order ASC, updated_at_ms ASC').all();
+  return rows.map((r) => mapGoalRow(r, baseCurrency, ratesPerUsd, opts));
+}
+
+export function readGoalById(db, goalId, baseCurrency, ratesPerUsd, opts = {}) {
+  ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd);
+  const row = goalId
+    ? db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId)
+    : null;
+  const target = row || db.prepare('SELECT * FROM stream_goal ORDER BY sort_order ASC, updated_at_ms ASC LIMIT 1').get();
+  return target ? mapGoalRow(target, baseCurrency, ratesPerUsd, opts) : null;
+}
+
+export function createGoal(db, input = {}, baseCurrency = 'USD', ratesPerUsd = null, opts = {}) {
+  return withImmediateTx(db, () => {
+    ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd);
+    const maxRow = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS mx, COUNT(*) AS cnt FROM stream_goal').get();
+    const nextOrder = Number(maxRow?.mx || 0) + 1;
+    const def = buildDefaultGoal(baseCurrency, ratesPerUsd);
+    const goalId = `goal-${crypto.randomBytes(4).toString('hex')}`;
+    const title = typeof input.title === 'string' && input.title.trim()
+      ? input.title.trim().slice(0, 80)
+      : `Goal #${Number(maxRow?.cnt || 1) + 1}`;
+    const mode = input.mode === 'multi' ? 'multi' : 'single';
+    const collectedAmount = Number.isFinite(Number(input.collectedAmount))
+      ? Math.max(0, roundCurrency(Number(input.collectedAmount), baseCurrency))
+      : 0;
+    const targetAmount = Number.isFinite(Number(input.targetAmount))
+      ? Math.max(0, roundCurrency(Number(input.targetAmount), baseCurrency))
+      : def.targetAmount;
+    const autoTrack = input.autoTrack !== false;
+    const milestones = Array.isArray(input.milestones)
+      ? sanitizeMilestones(input.milestones, baseCurrency)
+      : buildStarterMilestones(baseCurrency, ratesPerUsd);
+    const barStyle = sanitizeBarStyle(input.barStyle, def.barStyle);
+    const boardStyle = sanitizeBoardStyle(input.boardStyle, def.boardStyle);
+    const now = nowMs();
+
+    db.prepare(
+      `INSERT INTO stream_goal (
+        goal_id, title, mode, collected_amount, target_amount, auto_track, since_ms,
+        milestones_json, bar_style_json, board_style_json, sort_order, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      goalId, title, mode, collectedAmount, targetAmount, autoTrack ? 1 : 0, now,
+      JSON.stringify(milestones), JSON.stringify(barStyle), JSON.stringify(boardStyle), nextOrder, now,
+    );
+    const row = db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId);
+    return mapGoalRow(row, baseCurrency, ratesPerUsd, opts);
+  });
+}
+
+export function updateGoal(db, goalId, patch = {}, baseCurrency = 'USD', ratesPerUsd = null, opts = {}) {
+  return withImmediateTx(db, () => {
+    ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd);
+    const existing = db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId);
+    if (!existing) return null;
+
+    const cur = mapGoalRow(existing, baseCurrency, ratesPerUsd, opts);
+    const now = nowMs();
+
+    const title = typeof patch.title === 'string' && patch.title.trim()
+      ? patch.title.trim().slice(0, 80)
+      : cur.title;
+    const mode = patch.mode === 'multi' ? 'multi' : (patch.mode === 'single' ? 'single' : cur.mode);
+
+    let collectedAmount = cur.collectedAmount;
+    let sinceMs = cur.sinceMs;
+    if (patch.collectedAmount !== undefined && Number.isFinite(Number(patch.collectedAmount))) {
+      collectedAmount = Math.max(0, roundCurrency(Number(patch.collectedAmount), baseCurrency));
+      sinceMs = Number.isFinite(Number(patch.sinceMs)) ? Math.max(0, Math.trunc(Number(patch.sinceMs))) : now;
+    } else if (Number.isFinite(Number(patch.addAmount)) && Number(patch.addAmount) !== 0) {
+      collectedAmount = Math.max(0, roundCurrency(cur.collectedAmount + Number(patch.addAmount), baseCurrency));
+    }
+
+    const targetAmount = (patch.targetAmount !== undefined && Number.isFinite(Number(patch.targetAmount)))
+      ? Math.max(0, roundCurrency(Number(patch.targetAmount), baseCurrency))
+      : cur.targetAmount;
+    const autoTrack = typeof patch.autoTrack === 'boolean' ? patch.autoTrack : cur.autoTrack;
+
+    let milestones = cur.milestones.map(({ id, amount, label }) => ({ id, amount, label }));
+    if (Array.isArray(patch.milestones)) {
+      milestones = sanitizeMilestones(patch.milestones, baseCurrency);
+    } else if (mode === 'multi' && milestones.length === 0) {
+      milestones = buildStarterMilestones(baseCurrency, ratesPerUsd);
+    }
+
+    const barStyle = patch.barStyle && typeof patch.barStyle === 'object'
+      ? sanitizeBarStyle(patch.barStyle, cur.barStyle)
+      : cur.barStyle;
+    const boardStyle = patch.boardStyle && typeof patch.boardStyle === 'object'
+      ? sanitizeBoardStyle(patch.boardStyle, cur.boardStyle)
+      : cur.boardStyle;
+
+    db.prepare(
+      `UPDATE stream_goal
+       SET title = ?, mode = ?, collected_amount = ?, target_amount = ?, auto_track = ?, since_ms = ?,
+           milestones_json = ?, bar_style_json = ?, board_style_json = ?, updated_at_ms = ?
+       WHERE goal_id = ?`,
+    ).run(
+      title, mode, collectedAmount, targetAmount, autoTrack ? 1 : 0, sinceMs,
+      JSON.stringify(milestones), JSON.stringify(barStyle), JSON.stringify(boardStyle), now, goalId,
+    );
+
+    const row = db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId);
+    return mapGoalRow(row, baseCurrency, ratesPerUsd, opts);
+  });
+}
+
+export function deleteGoal(db, goalId) {
+  return withImmediateTx(db, () => {
+    const cntRow = db.prepare('SELECT COUNT(*) AS cnt FROM stream_goal').get();
+    if (!cntRow || Number(cntRow.cnt) <= 1) {
+      return { ok: false, error: 'cannot_delete_last_goal' };
+    }
+    const res = db.prepare('DELETE FROM stream_goal WHERE goal_id = ?').run(goalId);
+    if (!res || Number(res.changes) === 0) {
+      return { ok: false, error: 'goal_not_found' };
+    }
+    return { ok: true };
+  });
+}
+
+export function calculateGoalFromDonations(db, goalId, { sinceMs = 0, preset = null } = {}, baseCurrency = 'USD', ratesPerUsd = null, opts = {}) {
+  return withImmediateTx(db, () => {
+    ensureDefaultGoalRow(db, baseCurrency, ratesPerUsd);
+    const existing = db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId);
+    if (!existing) return null;
+
+    let effectiveSince = Number.isFinite(Number(sinceMs)) && Number(sinceMs) > 0
+      ? Math.trunc(Number(sinceMs))
+      : 0;
+
+    if (preset === 'active_session') {
+      const active = db.prepare('SELECT started_at_ms FROM finance_session WHERE ended_at_ms IS NULL ORDER BY seq_num DESC LIMIT 1').get();
+      effectiveSince = active ? Number(active.started_at_ms) || 0 : 0;
+    } else if (preset === 'today') {
+      const d = new Date(nowMs());
+      d.setHours(0, 0, 0, 0);
+      effectiveSince = d.getTime();
+    } else if (preset === 'month') {
+      const d = new Date(nowMs());
+      d.setDate(1);
+      d.setHours(0, 0, 0, 0);
+      effectiveSince = d.getTime();
+    } else if (preset === 'all') {
+      effectiveSince = 0;
+    }
+
+    const agg = db.prepare(
+      `SELECT COALESCE(SUM(gross_amount), 0) AS total, COUNT(*) AS cnt
+       FROM donation_event
+       WHERE deleted_at_ms IS NULL AND applied_at_ms >= ?`,
+    ).get(effectiveSince);
+
+    const calculatedTotal = Math.max(0, roundCurrency(Number(agg?.total) || 0, baseCurrency));
+    const matchedCount = Number(agg?.cnt) || 0;
+    const now = nowMs();
+
+    db.prepare('UPDATE stream_goal SET collected_amount = ?, since_ms = ?, updated_at_ms = ? WHERE goal_id = ?')
+      .run(calculatedTotal, effectiveSince, now, goalId);
+
+    const row = db.prepare('SELECT * FROM stream_goal WHERE goal_id = ?').get(goalId);
+    return {
+      ok: true,
+      sinceMs: effectiveSince,
+      matchedCount,
+      calculatedTotal,
+      goal: mapGoalRow(row, baseCurrency, ratesPerUsd, opts),
     };
   });
 }

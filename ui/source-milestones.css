@@ -1,0 +1,146 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  background: transparent;
+}
+
+html[data-bg="dark"], html[data-bg="dark"] body, body[data-bg="dark"] { background: #000000; }
+html[data-bg="transparent"], html[data-bg="transparent"] body, body[data-bg="transparent"] { background: transparent !important; }
+html[data-bg="chroma"], html[data-bg="chroma"] body, body[data-bg="chroma"] { background: #00b140 !important; }
+
+.stage {
+  width: 100vw;
+  height: 100vh;
+  padding: 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.stage[data-pos="bottom-left"] { justify-content: flex-start; align-items: flex-end; }
+.stage[data-pos="bottom-right"] { justify-content: flex-end; align-items: flex-end; }
+.stage[data-pos="top-right"] { justify-content: flex-end; align-items: flex-start; }
+.stage[data-pos="center"] { justify-content: center; align-items: center; }
+
+.ms-card {
+  max-width: calc(100vw - 40px);
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ms-card.is-frameless {
+  background: transparent !important;
+  border-color: transparent;
+  box-shadow: none;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+}
+
+.ms-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.ms-total {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin-top: 3px;
+}
+
+.ms-payout {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  opacity: 0.72;
+  margin-top: 2px;
+}
+
+.ms-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.ms-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ms-next-hint {
+  font-size: 11px;
+  opacity: 0.62;
+  margin-top: 4px;
+}
+
+.ms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-card.is-compact .ms-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ms-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ms-row.is-done {
+  background: rgba(48, 209, 88, 0.12);
+}
+
+.ms-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ms-label {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-amt {
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.ms-check {
+  font-size: 11px;
+  font-weight: 800;
+  flex-shrink: 0;
+}

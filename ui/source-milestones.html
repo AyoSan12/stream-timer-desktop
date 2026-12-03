@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en" data-bg="__MS_BG__"__MS_BG_STYLE__>
+<head>
+<meta charset="utf-8">
+<title>Stream Timer | Milestone Board</title>
+<link rel="stylesheet" href="/source-milestones.css">
+</head>
+<body data-bg="__MS_BG__"__MS_BG_STYLE__>
+<main id="stage" class="stage" data-pos="__MS_POS__">
+  <section id="card" class="__MS_CARD_CLASS__" style="__MS_CARD_STYLE__" aria-live="polite">
+    <div id="msHead">
+      <div id="msTitle" class="ms-title"__MS_TITLE_HIDDEN__ style="__MS_TITLE_STYLE__">__MS_TITLE__</div>
+      <div id="msTotal" class="ms-total"__MS_TOTAL_HIDDEN__>__MS_TOTAL__</div>
+      <div id="msPayout" class="ms-payout" hidden></div>
+      <div id="msTrack" class="ms-track"__MS_BAR_HIDDEN__>
+        <div id="msFill" class="ms-fill" style="__MS_FILL_STYLE__"></div>
+      </div>
+      <div id="msNextHint" class="ms-next-hint" hidden></div>
+    </div>
+    <div id="msList" class="ms-list"></div>
+  </section>
+</main>
+<script>window.__INITIAL_MILESTONES__ = __MS_INIT_JSON__;</script>
+<script type="module">
+const qs = new URLSearchParams(window.location.search);
+const requestedId = qs.get('id') || window.__INITIAL_MILESTONES__?.goalId || '';
+const scopeQs = new URLSearchParams();
+if (qs.get('profile')) scopeQs.set('profile', qs.get('profile'));
+if (qs.get('token')) scopeQs.set('token', qs.get('token'));
+const scopeSuffix = scopeQs.toString() ? `?${scopeQs.toString()}` : '';
+
+const ZERO_DEC = new Set(['IDR', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'UGX', 'RWF', 'ISK', 'HUF', 'KMF', 'GNF', 'XOF', 'XAF']);
+function fmtAmt(val, cur, showCode = true) {
+  const c = String(cur || 'USD').toUpperCase();
+  const dec = ZERO_DEC.has(c) ? 0 : 2;
+  const num = Number(val) || 0;
+  const loc = c === 'IDR' ? 'id-ID' : 'en-US';
+  try {
+    if (showCode) {
+      return `${c} ${new Intl.NumberFormat(loc, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num)}`;
+    }
+    return new Intl.NumberFormat(loc, { style: 'currency', currency: c, minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num).replace(/\u00a0/g, ' ');
+  } catch {
+    return `${c} ${num.toFixed(dec)}`;
+  }
+}
+
+function hexToRgba(hex, alpha) {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(String(hex || ''));
+  if (!m) return `rgba(22, 22, 26, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+function esc(v) {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const stage = document.getElementById('stage');
+const card = document.getElementById('card');
+const msTitle = document.getElementById('msTitle');
+const msTotal = document.getElementById('msTotal');
+const msPayout = document.getElementById('msPayout');
+const msTrack = document.getElementById('msTrack');
+const msFill = document.getElementById('msFill');
+const msNextHint = document.getElementById('msNextHint');
+const msList = document.getElementById('msList');
+
+let goal = window.__INITIAL_MILESTONES__?.goal || null;
+let knownAppVersion = null;
+
+function render() {
+  if (!goal) return;
+  const s = goal.boardStyle || {};
+  const pr = goal.progress || { collectedAmount: 0, pct: 0, activeMilestone: null };
+  const cur = goal.baseCurrency || 'USD';
+  const showCode = s.showCurrencyCode !== false;
+
+  const bgMode = s.bgMode || 'transparent';
+  document.documentElement.dataset.bg = bgMode;
+  document.body.dataset.bg = bgMode;
+  if (bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(s.bgColor || '')) {
+    document.documentElement.style.backgroundColor = s.bgColor;
+    document.body.style.backgroundColor = s.bgColor;
+  } else {
+    document.documentElement.style.backgroundColor = '';
+    document.body.style.backgroundColor = '';
+  }
+
+  stage.dataset.pos = s.position || 'top-left';
+  const rawOp = Number(s.opacity);
+  const op = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 92;
+  card.classList.toggle('is-frameless', op === 0);
+  card.classList.toggle('is-compact', s.layout === 'compact');
+  card.style.background = op === 0 ? 'transparent' : hexToRgba(s.cardBg || '#16161a', (op / 100).toFixed(2));
+  card.style.width = `${Math.min(760, Math.max(260, Number(s.widthPx) || 340))}px`;
+  card.style.color = s.textColor || '#ffffff';
+
+  const accent = s.accentColor || '#2997ff';
+  const doneClr = s.doneColor || '#30d158';
+  const pendClr = s.pendingColor || '#48484a';
+
+  msTitle.hidden = s.showTitle === false;
+  msTitle.style.color = accent;
+  msTitle.textContent = goal.title || 'Donothon Goals';
+
+  msTotal.hidden = s.showTotal === false;
+  msTotal.textContent = fmtAmt(pr.collectedAmount, cur, showCode);
+
+  if (s.showPayoutEquivalent && goal.payoutCurrency && pr.payoutCollected !== null) {
+    msPayout.textContent = `≈ ${fmtAmt(pr.payoutCollected, goal.payoutCurrency, showCode)}`;
+    msPayout.hidden = false;
+  } else {
+    msPayout.hidden = true;
+  }
+
+  const allMs = Array.isArray(goal.milestones) ? goal.milestones : [];
+  const nextUnreached = allMs.find((m) => !m.reached) || null;
+  const maxAmt = nextUnreached ? nextUnreached.amount : (allMs.length ? allMs[allMs.length - 1].amount : (pr.activeTarget || 0));
+  const barPct = maxAmt > 0 ? Math.min(100, Number(((pr.collectedAmount / maxAmt) * 100).toFixed(1))) : 0;
+
+  msTrack.hidden = s.showProgressBar === false;
+  msFill.style.width = `${barPct}%`;
+  msFill.style.background = accent;
+
+  if (nextUnreached) {
+    msNextHint.textContent = `Next: ${fmtAmt(nextUnreached.amount, cur, showCode)} (${nextUnreached.label})`;
+    msNextHint.hidden = false;
+  } else if (allMs.length > 0) {
+    msNextHint.textContent = `All ${allMs.length} milestones unlocked!`;
+    msNextHint.hidden = false;
+  } else {
+    msNextHint.hidden = true;
+  }
+
+  const maxShow = Math.max(2, Math.min(12, Number(s.maxVisible) || 5));
+  const visible = (s.showCompleted === false ? allMs.filter((m) => !m.reached) : allMs).slice(0, maxShow);
+  if (!visible.length) {
+    msList.innerHTML = `<div style="font-size:12px;opacity:0.55;text-align:center;padding:8px 0;">No milestones configured yet</div>`;
+    return;
+  }
+  msList.innerHTML = visible.map((m) => `
+    <div class="ms-row${m.reached ? ' is-done' : ''}">
+      <span class="ms-dot" style="background:${esc(m.reached ? doneClr : pendClr)};"></span>
+      <span class="ms-label" style="color:${esc(m.reached ? doneClr : (s.textColor || '#ffffff'))};">${esc(m.label)}</span>
+      ${s.showAmount !== false ? `<span class="ms-amt">${esc(fmtAmt(m.amount, cur, showCode))}</span>` : ''}
+      ${m.reached ? `<span class="ms-check" style="color:${esc(doneClr)};">✓</span>` : ''}
+    </div>
+  `).join('');
+}
+
+function pickGoal(list) {
+  if (!Array.isArray(list) || list.length === 0) return;
+  const found = requestedId ? list.find((g) => g.goalId === requestedId) : null;
+  goal = found || list[0];
+  render();
+}
+
+async function fetchGoals() {
+  try {
+    const res = await fetch(`/api/goals${scopeSuffix}`, { headers: { accept: 'application/json' }, cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.goals) pickGoal(data.goals);
+    }
+  } catch { /* ignore */ }
+}
+
+render();
+
+const streamQs = new URLSearchParams(scopeQs);
+streamQs.set('role', 'obs');
+streamQs.set('widget', 'milestones');
+const es = new EventSource(`/api/stream?${streamQs.toString()}`);
+es.addEventListener('hello', (ev) => {
+  try {
+    const info = JSON.parse(ev.data);
+    if (knownAppVersion && info.appVersion && info.appVersion !== knownAppVersion) {
+      window.location.reload();
+      return;
+    }
+    if (info.appVersion) knownAppVersion = info.appVersion;
+  } catch { /* ignore */ }
+});
+es.addEventListener('goals', (ev) => {
+  try {
+    const data = JSON.parse(ev.data);
+    if (data?.goals) pickGoal(data.goals);
+  } catch { /* ignore */ }
+});
+es.onopen = () => fetchGoals();
+</script>
+</body>
+</html>

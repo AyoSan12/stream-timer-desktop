@@ -15,6 +15,11 @@ import {
 import { normalizeStreamlabsEvent } from '../engine/sockets/streamlabs.js';
 import { parseWebhookRequest } from '../engine/sockets/global-sockets.js';
 import { DONATION_PLATFORMS } from '../engine/platforms.js';
+import {
+  buildDefaultGoal,
+  computeGoalProgress,
+  formatGoalAmount,
+} from '../engine/goals.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const cases = [];
@@ -385,6 +390,64 @@ cases.push({
     assert(!exportFinanceMarkdown(repOff).includes('Home / Payout Equivalent'), 'Markdown omits payout line when off');
     assert(!exportFinanceHtmlReport(repOff).includes('Payout:'), 'HTML omits payout header when off');
     return { netIdr: rep.summary.payout.netAmount };
+  },
+});
+
+cases.push({
+  id: 'M9-goals-single-multi-target-and-formatting',
+  fn() {
+    const rates = { ...BASELINE_RATES_PER_USD, USD: 1, IDR: 16000 };
+
+    // 1. Default goal seeded for IDR has clean rounded milestones
+    const defIdr = buildDefaultGoal('IDR', rates);
+    eq(defIdr.goalId, 'goal-default', 'default goal ID');
+    eq(defIdr.mode, 'single', 'defaults to single-target mode');
+    eq(defIdr.targetAmount, 250000, 'IDR default target = 250,000');
+    eq(defIdr.milestones.length, 3, '3 starter milestones seeded');
+
+    // 2. Currency-code vs symbol formatting ("IDR 2.500" vs "Rp 2.500")
+    eq(formatGoalAmount(2500, 'IDR', { showCurrencyCode: true }), 'IDR 2.500', 'showCurrencyCode=true -> IDR 2.500');
+    assert(formatGoalAmount(2500, 'IDR', { showCurrencyCode: false }).includes('Rp'), 'showCurrencyCode=false uses Rp symbol');
+    eq(formatGoalAmount(12.5, 'USD', { showCurrencyCode: true }), 'USD 12.50', 'USD code formatting');
+    eq(formatGoalAmount(12.5, 'USD', { showCurrencyCode: false }), '$12.50', 'USD symbol formatting');
+
+    // 3. Single-target progress + open counter (targetAmount = 0)
+    const single1 = computeGoalProgress({ ...defIdr, collectedAmount: 2500, targetAmount: 250000 }, 'IDR');
+    eq(single1.progress.activeTarget, 250000, 'single active target = 250000');
+    eq(single1.progress.pct, 1, '2500 / 250000 = 1%');
+    eq(single1.progress.allReached, false, 'not reached yet');
+
+    const openCounter = computeGoalProgress({ ...defIdr, collectedAmount: 50000, targetAmount: 0 }, 'IDR');
+    eq(openCounter.progress.activeTarget, 0, 'target 0 runs as open counter');
+    eq(openCounter.progress.pct, 0, 'open counter pct = 0');
+    eq(openCounter.progress.allReached, false, 'open counter never marked allReached');
+
+    // 4. Multi-target auto-advancing ladder + all-reached state + payoutCurrency equivalent
+    const multiGoal = {
+      ...buildDefaultGoal('USD', rates),
+      mode: 'multi',
+      collectedAmount: 30,
+      milestones: [
+        { id: 'a', amount: 10, label: 'Stretch 1' },
+        { id: 'b', amount: 25, label: 'Stretch 2' },
+        { id: 'c', amount: 60, label: 'Stretch 3' },
+      ],
+    };
+    const mMid = computeGoalProgress(multiGoal, 'USD', { payoutCurrency: 'IDR', ratesPerUsd: rates });
+    eq(mMid.progress.unlockedCount, 2, '2 milestones reached at $30');
+    eq(mMid.progress.activeTarget, 60, 'auto-advances to 3rd milestone ($60)');
+    eq(mMid.progress.activeMilestone.label, 'Stretch 3', 'active milestone label = Stretch 3');
+    eq(mMid.progress.pct, 50, '$30 / $60 = 50%');
+    eq(mMid.progress.allReached, false, '3rd milestone not reached yet');
+    eq(mMid.progress.payoutCollected, 480000, '$30 -> Rp 480.000 payout equivalent');
+    eq(mMid.progress.payoutActiveTarget, 960000, '$60 -> Rp 960.000 payout equivalent');
+
+    const mAll = computeGoalProgress({ ...multiGoal, collectedAmount: 75 }, 'USD');
+    eq(mAll.progress.unlockedCount, 3, 'all 3 milestones reached at $75');
+    eq(mAll.progress.allReached, true, 'allReached = true');
+    eq(mAll.progress.pct, 100, 'pct capped at 100');
+
+    return { unlockedAll: mAll.progress.unlockedCount, idrSample: formatGoalAmount(2500, 'IDR', { showCurrencyCode: true }) };
   },
 });
 

@@ -6,7 +6,7 @@
 
 import { remainingAt, formatSeconds, formatClock } from './timer-client.js';
 import { createTimerLink } from './timer-link.js';
-import { APP_MARK_SVG, STREAMLABS_GUIDE_SVG, OBS_GUIDE_SVG } from './illustrations.js';
+import { APP_MARK_SVG, STREAMLABS_GUIDE_SVG, OBS_GUIDE_SVG, OBS_DOCK_GUIDE_SVG } from './illustrations.js';
 import {
   LANGUAGE_META, setLanguage, getLanguage, setBaseCurrency, getCurrency,
   t, applyDomTranslations, fmtMoney, fmtDateTime,
@@ -71,10 +71,18 @@ let finInspectEventId = '';
 let edProfAvatarColor = '#0071e3';
 let activeView = 'home';
 let activeTimerTab = 'controls';
+let activeGoalTab = 'progress';
+let activeObsTab = 'timer';
 let obsRevealed = false;
+let obsGoalRevealed = false;
+let obsMsRevealed = false;
+let obsDockRevealed = false;
 let overlayDirty = false;
 let overlaySaveTimer = null;
 let rulesSaveTimer = null;
+let goalSaveTimer = null;
+let goalsList = [];
+let selectedGoalId = '';
 let unmatchedYoutubeLevels = [];
 let pendingDiscCreateLevel = '';
 let updateBgTimer = null;
@@ -345,10 +353,34 @@ function switchView(viewId) {
 
   if (viewId === 'home') loadHome();
   else if (viewId === 'timer') { loadRules(); loadOverlay(); }
+  else if (viewId === 'goals') loadGoals();
   else if (viewId === 'donations') loadDonations();
   else if (viewId === 'finance') loadFinance();
+  else if (viewId === 'overlay') { loadOverlay(); loadGoals(); renderObsDockPanel(); }
   else if (viewId === 'integrations') loadIntegrations();
   else if (viewId === 'settings') renderFxRatesList();
+}
+
+function switchGoalTab(tabId = 'progress') {
+  activeGoalTab = tabId;
+  document.querySelectorAll('[data-goal-tab]').forEach((x) => {
+    x.classList.toggle('active', x.dataset.goalTab === tabId);
+  });
+  $('goalPanelProgress').hidden = tabId !== 'progress';
+  $('goalPanelMilestones').hidden = tabId !== 'milestones';
+}
+
+function switchObsTab(tabId = 'timer') {
+  activeObsTab = tabId;
+  document.querySelectorAll('[data-obs-tab]').forEach((x) => {
+    x.classList.toggle('active', x.dataset.obsTab === tabId);
+  });
+  $('obsPanelTimer').hidden = tabId !== 'timer';
+  $('obsPanelGoal').hidden = tabId !== 'goal';
+  $('obsPanelMilestones').hidden = tabId !== 'milestones';
+  $('obsPanelDock').hidden = tabId !== 'dock';
+  if (tabId === 'goal' || tabId === 'milestones') renderObsGoalAndMsPreviews();
+  else if (tabId === 'dock') renderObsDockPanel();
 }
 
 // -------------------------------------------------- 6-Step Setup Assistant --
@@ -775,6 +807,9 @@ async function hydrateActiveWorkspace() {
   $('onboardingRoot').hidden = true;
   $('appRoot').hidden = false;
   document.body.classList.add('in-workspace');
+  try {
+    if (localStorage.getItem('st_sidebar_collapsed') === '1') document.body.classList.add('sidebar-collapsed');
+  } catch { /* ignore */ }
   $('tbTrayBtn').hidden = !document.body.classList.contains('is-desktop');
 
   renderProfileHeaderAndMenu();
@@ -823,6 +858,14 @@ async function hydrateActiveWorkspace() {
         if (!overlayDirty) syncOverlayControls();
         else applyObsPreview();
       },
+      onGoals: (payload) => {
+        if (Array.isArray(payload?.goals)) {
+          goalsList = payload.goals;
+          renderGoalsUi();
+          renderObsGoalAndMsPreviews();
+          renderHomeGoalPulse(goalsList);
+        }
+      },
       onActivity: (ev) => {
         if (ev && ev.matchStatus === 'unmatched_fallback' && ev.rawLevelName) {
           showToast(`New YouTube tier detected: "${ev.rawLevelName}", applied as ${ev.fallbackLevelName || 'Default'}. Map it in 1 click inside Settings → YouTube Catalog.`, 7500);
@@ -831,6 +874,7 @@ async function hydrateActiveWorkspace() {
           loadRules();
         }
         if (activeView === 'home') loadHome();
+        if (activeView === 'goals') loadGoals();
         if (activeView === 'donations') loadDonations();
         if (activeView === 'finance') loadFinance();
         if (activeView === 'integrations') loadIntegrations();
@@ -847,7 +891,8 @@ async function hydrateActiveWorkspace() {
     requestAnimationFrame(renderClockTick);
   }
 
-  await Promise.all([loadRules(), loadOverlay(), loadDonations(), loadHome(), loadIntegrations(), loadFinance()]);
+  await Promise.all([loadRules(), loadOverlay(), loadGoals(), loadDonations(), loadHome(), loadIntegrations(), loadFinance()]);
+  renderObsDockPanel();
   renderFxRatesList();
   switchView(activeView || 'home');
   requestAnimationFrame(() => requestAnimationFrame(() => updateNavThumb(true)));
@@ -892,7 +937,20 @@ async function loadHome() {
 
   $('homeObsCount').textContent = `OBS Overlay: ${h.clients.obs} connected`;
   $('obsConnBadge').textContent = `${h.clients.obs} source${h.clients.obs === 1 ? '' : 's'}`;
+  const bw = h.clients.byWidget || {};
+  if ($('obsDotTimer')) $('obsDotTimer').hidden = !(bw.timer > 0);
+  if ($('obsDotGoal')) $('obsDotGoal').hidden = !(bw.goal > 0);
+  if ($('obsDotMilestones')) $('obsDotMilestones').hidden = !(bw.milestones > 0);
+  if ($('obsDotDock')) $('obsDotDock').hidden = !(bw.dock > 0);
+  if ($('obsDockConnBadge')) {
+    $('obsDockConnBadge').textContent = bw.dock > 0 ? `${bw.dock} docked live` : 'Ready';
+    $('obsDockConnBadge').className = bw.dock > 0 ? 'pill pill-ok' : 'pill';
+  }
   $('homeQaRushSub').textContent = h.overlay.rushOn ? `Active Lv.${h.overlay.rushLv}` : 'Inactive';
+  if (Array.isArray(h.goals)) {
+    goalsList = h.goals;
+    renderHomeGoalPulse(goalsList);
+  }
 
   // Readiness checklist
   const list = $('homeReadinessList');
@@ -1807,6 +1865,10 @@ async function flushAllPendingSaves() {
   if (rulesSaveTimer) {
     await saveRulesToServer('', true);
   }
+  if (goalSaveTimer) {
+    clearTimeout(goalSaveTimer);
+    goalSaveTimer = null;
+  }
   await api('/api/app/flush', { method: 'POST' }).catch(() => {});
 }
 
@@ -1851,6 +1913,366 @@ async function loadOverlay() {
     overlayCfg = { ...overlayCfg, ...r.data };
     if (!overlayDirty) syncOverlayControls();
     else applyObsPreview();
+  }
+}
+
+// -------------------------------------------------- Goals & Milestones ------
+
+const GOAL_THEME_MAP = {
+  midnight:  { cardBg: '#16161a', accentColor: '#2997ff', opacity: 92 },
+  indigo:    { cardBg: '#3728d6', accentColor: '#ffd60a', opacity: 95 },
+  emerald:   { cardBg: '#0c261b', accentColor: '#30d158', opacity: 94 },
+  crimson:   { cardBg: '#2b1218', accentColor: '#ff453a', opacity: 94 },
+  frameless: { cardBg: '#16161a', accentColor: '#2997ff', opacity: 0 },
+};
+
+const GOAL_ZERO_DEC = new Set(['IDR', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'UGX', 'RWF', 'ISK', 'HUF', 'KMF', 'GNF', 'XOF', 'XAF']);
+
+function fmtGoalMoney(val, cur = getCurrency(), showCode = true) {
+  const c = String(cur || getCurrency() || 'USD').toUpperCase();
+  const dec = GOAL_ZERO_DEC.has(c) ? 0 : 2;
+  const num = Number(val) || 0;
+  const loc = c === 'IDR' ? 'id-ID' : 'en-US';
+  try {
+    if (showCode) {
+      return `${c} ${new Intl.NumberFormat(loc, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num)}`;
+    }
+    return new Intl.NumberFormat(loc, { style: 'currency', currency: c, minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num).replace(/\u00a0/g, ' ');
+  } catch {
+    return `${c} ${num.toFixed(dec)}`;
+  }
+}
+
+function hexToRgbaCss(hex, alpha) {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(String(hex || ''));
+  if (!m) return `rgba(55, 40, 214, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+function activeGoalObj() {
+  if (!goalsList.length) return null;
+  return goalsList.find((g) => g.goalId === selectedGoalId) || goalsList[0];
+}
+
+function buildGoalObsUrl(kind = 'goal', masked = true) {
+  if (!activeProfile) return '';
+  const tok = masked ? '••••••••' : encodeURIComponent(activeProfile.readToken);
+  const g = activeGoalObj();
+  const qs = [`profile=${encodeURIComponent(activeProfile.id)}`, `token=${tok}`];
+  if (g && g.goalId && g.goalId !== 'goal-default') qs.push(`id=${encodeURIComponent(g.goalId)}`);
+  const route = kind === 'milestones' ? '/source/milestones' : '/source/goal';
+  return `${window.location.origin}${route}?${qs.join('&')}`;
+}
+
+function buildDockUrl(masked = true) {
+  if (!activeProfile) return '';
+  const tok = masked ? '••••••••' : encodeURIComponent(activeProfile.readToken);
+  return `${window.location.origin}/dock?profile=${encodeURIComponent(activeProfile.id)}&token=${tok}`;
+}
+
+function renderGoalBarPreviewHtml(g) {
+  if (!g) return '';
+  const s = g.barStyle || {};
+  const pr = g.progress || { collectedAmount: 0, activeTarget: 0, pct: 0 };
+  const cur = g.baseCurrency || getCurrency();
+  const showCode = s.showCurrencyCode !== false;
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 95;
+  const bgStyle = op === 0
+    ? 'background:transparent;border-color:transparent;box-shadow:none;'
+    : `background:${hexToRgbaCss(s.cardBg || '#3728d6', (op / 100).toFixed(2))};`;
+  const accent = s.accentColor || '#ffd60a';
+  const textClr = s.textColor || '#ffffff';
+
+  const isShowAll = g.mode === 'multi' && s.multiDisplayMode === 'show_all' && Array.isArray(g.milestones) && g.milestones.length > 0;
+  if (isShowAll) {
+    const rows = g.milestones.map((m) => `
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+          <strong style="color:${m.reached ? '#30d158' : escHtml(textClr)};">${m.reached ? '✓ ' : ''}${escHtml(m.label)}</strong>
+          ${s.hideAmount ? '' : `<span style="font-family:var(--font-mono);font-size:11.5px;opacity:0.85;">${escHtml(fmtGoalMoney(m.amount, cur, showCode))}${s.showPercentage ? ` · ${m.progressPct}%` : ''}</span>`}
+        </div>
+        ${s.hideProgressBar ? '' : `<div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.2);overflow:hidden;"><div style="height:100%;width:${m.progressPct}%;background:${m.reached ? '#30d158' : escHtml(accent)};border-radius:999px;"></div></div>`}
+      </div>
+    `).join('');
+    return `<div class="goal-preview-bar" style="${bgStyle}color:${escHtml(textClr)};">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;">
+        <strong style="font-size:15px;">${escHtml(g.title)}</strong>
+        ${s.hideAmount ? '' : `<span style="font-family:var(--font-mono);font-size:13px;font-weight:700;color:${escHtml(accent)};">${escHtml(fmtGoalMoney(pr.collectedAmount, cur, showCode))}</span>`}
+      </div>
+      ${rows}
+    </div>`;
+  }
+
+  const titleTxt = g.mode === 'multi' && pr.activeMilestone ? `${g.title}: ${pr.activeMilestone.label}` : g.title;
+  const colStr = fmtGoalMoney(pr.collectedAmount, cur, showCode);
+  const amtHtml = s.hideAmount ? '' : (
+    pr.activeTarget > 0
+      ? `<span style="color:${escHtml(accent)};">${escHtml(colStr)}</span> <span style="opacity:0.7;">/</span> <span>${escHtml(fmtGoalMoney(pr.activeTarget, cur, showCode))}</span>`
+      : `<span style="color:${escHtml(accent)};">${escHtml(colStr)}</span>`
+  );
+  const pctHtml = s.showPercentage && pr.activeTarget > 0
+    ? `<span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.16);">${pr.pct}%</span>`
+    : '';
+  const payHtml = s.showPayoutEquivalent && g.payoutCurrency && pr.payoutCollected !== null
+    ? `<div style="font-family:var(--font-mono);font-size:11px;opacity:0.8;text-align:right;margin-top:-4px;">≈ ${escHtml(fmtGoalMoney(pr.payoutCollected, g.payoutCurrency, showCode))}${pr.payoutActiveTarget ? ` / ${escHtml(fmtGoalMoney(pr.payoutActiveTarget, g.payoutCurrency, showCode))}` : ''}</div>`
+    : '';
+  const barHtml = s.hideProgressBar
+    ? ''
+    : `<div style="height:10px;border-radius:999px;background:rgba(255,255,255,0.22);overflow:hidden;"><div style="height:100%;width:${pr.pct}%;background:${pr.allReached ? '#30d158' : escHtml(accent)};border-radius:999px;transition:width 360ms ease;"></div></div>`;
+
+  return `<div class="goal-preview-bar" style="${bgStyle}color:${escHtml(textClr)};">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;">
+      <strong style="font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(titleTxt)}</strong>
+      <div style="display:inline-flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:14.5px;font-weight:700;flex-shrink:0;">${amtHtml}${pctHtml}</div>
+    </div>
+    ${payHtml}
+    ${barHtml}
+  </div>`;
+}
+
+function renderMilestoneBoardPreviewHtml(g) {
+  if (!g) return '';
+  const s = g.boardStyle || {};
+  const pr = g.progress || { collectedAmount: 0, pct: 0 };
+  const cur = g.baseCurrency || getCurrency();
+  const showCode = s.showCurrencyCode !== false;
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 92;
+  const bgStyle = op === 0
+    ? 'background:transparent;border-color:transparent;box-shadow:none;'
+    : `background:${hexToRgbaCss(s.cardBg || '#16161a', (op / 100).toFixed(2))};`;
+  const accent = s.accentColor || '#2997ff';
+  const doneClr = s.doneColor || '#30d158';
+  const pendClr = s.pendingColor || '#48484a';
+  const textClr = s.textColor || '#ffffff';
+  const allMs = Array.isArray(g.milestones) ? g.milestones : [];
+  const nextMs = allMs.find((m) => !m.reached) || null;
+  const maxAmt = nextMs ? nextMs.amount : (allMs.length ? allMs[allMs.length - 1].amount : (pr.activeTarget || 0));
+  const pct = maxAmt > 0 ? Math.min(100, Number(((pr.collectedAmount / maxAmt) * 100).toFixed(1))) : 0;
+  const vis = (s.showCompleted === false ? allMs.filter((m) => !m.reached) : allMs).slice(0, Math.max(2, Number(s.maxVisible) || 5));
+
+  const rows = vis.length
+    ? vis.map((m) => `
+        <div style="display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:9px;background:${m.reached ? 'rgba(48,209,88,0.14)' : 'rgba(255,255,255,0.06)'};font-size:12px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:${escHtml(m.reached ? doneClr : pendClr)};flex-shrink:0;"></span>
+          <span style="flex:1;font-weight:600;color:${escHtml(m.reached ? doneClr : textClr)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(m.label)}</span>
+          ${s.showAmount !== false ? `<span style="font-family:var(--font-mono);font-size:11px;opacity:0.75;">${escHtml(fmtGoalMoney(m.amount, cur, showCode))}</span>` : ''}
+          ${m.reached ? `<span style="color:${escHtml(doneClr)};font-weight:800;">✓</span>` : ''}
+        </div>
+      `).join('')
+    : '<div style="font-size:11.5px;opacity:0.55;text-align:center;padding:8px 0;">No milestones yet</div>';
+
+  return `<div class="goal-preview-bar" style="${bgStyle}color:${escHtml(textClr)};gap:8px;">
+    ${s.showTitle !== false ? `<div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.12em;color:${escHtml(accent)};">${escHtml(g.title)}</div>` : ''}
+    ${s.showTotal !== false ? `<div style="font-family:var(--font-mono);font-size:21px;font-weight:700;line-height:1.1;">${escHtml(fmtGoalMoney(pr.collectedAmount, cur, showCode))}</div>` : ''}
+    ${s.showProgressBar !== false ? `<div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);overflow:hidden;"><div style="height:100%;width:${pct}%;background:${escHtml(accent)};border-radius:999px;"></div></div>` : ''}
+    <div style="display:flex;flex-direction:${s.layout === 'compact' ? 'row;flex-wrap:wrap' : 'column'};gap:6px;">${rows}</div>
+  </div>`;
+}
+
+function renderHomeGoalPulse(list = goalsList) {
+  const wrap = $('homeGoalPulse');
+  if (!wrap) return;
+  const g = Array.isArray(list) && list.length ? list[0] : null;
+  if (!g) { wrap.hidden = true; return; }
+  const pr = g.progress || { collectedAmount: 0, activeTarget: 0, pct: 0 };
+  const cur = g.baseCurrency || getCurrency();
+  const showCode = g.barStyle?.showCurrencyCode !== false;
+  wrap.hidden = false;
+  $('homeGoalTitle').textContent = g.mode === 'multi' && pr.activeMilestone ? `${g.title} · ${pr.activeMilestone.label}` : g.title;
+  $('homeGoalNums').textContent = pr.activeTarget > 0
+    ? `${fmtGoalMoney(pr.collectedAmount, cur, showCode)} / ${fmtGoalMoney(pr.activeTarget, cur, showCode)}`
+    : fmtGoalMoney(pr.collectedAmount, cur, showCode);
+  $('homeGoalFill').style.width = `${pr.pct}%`;
+  $('homeGoalFill').style.backgroundColor = pr.allReached ? 'var(--success)' : (g.barStyle?.accentColor || 'var(--accent)');
+}
+
+function syncGoalSelectBoxes() {
+  for (const selId of ['goalSelect', 'obsGoalSelect', 'obsMsSelect']) {
+    const sel = $(selId);
+    if (!sel) continue;
+    sel.replaceChildren();
+    for (const g of goalsList) {
+      sel.append(new Option(g.title, g.goalId));
+    }
+    if (selectedGoalId && goalsList.some((x) => x.goalId === selectedGoalId)) sel.value = selectedGoalId;
+    else if (goalsList[0]) { selectedGoalId = goalsList[0].goalId; sel.value = selectedGoalId; }
+  }
+}
+
+function renderObsGoalAndMsPreviews() {
+  const g = activeGoalObj();
+  if (!g) return;
+  syncGoalSelectBoxes();
+
+  const bs = g.barStyle || {};
+  if ($('obsGoalStage')) $('obsGoalStage').dataset.bg = bs.bgMode || 'transparent';
+  if ($('obsGoalPreview')) $('obsGoalPreview').innerHTML = renderGoalBarPreviewHtml(g);
+  if ($('obsGoalUrlBox')) $('obsGoalUrlBox').textContent = buildGoalObsUrl('goal', !obsGoalRevealed);
+  if ($('obsGoalRevealBtn')) $('obsGoalRevealBtn').textContent = obsGoalRevealed ? 'Hide URL' : 'Show Full URL';
+  if ($('ogBg')) $('ogBg').value = bs.bgMode || 'transparent';
+  if ($('ogPos')) $('ogPos').value = bs.position || 'bottom-left';
+  if ($('ogTheme')) $('ogTheme').value = bs.themePreset || 'indigo';
+  if ($('ogCardBg')) $('ogCardBg').value = bs.cardBg || '#3728d6';
+  if ($('ogAccent')) $('ogAccent').value = bs.accentColor || '#ffd60a';
+  if ($('ogOpacity')) $('ogOpacity').value = String(bs.opacity ?? 95);
+  if ($('ogWidth')) $('ogWidth').value = String(bs.widthPx || 540);
+
+  const ms = g.boardStyle || {};
+  if ($('obsMsStage')) $('obsMsStage').dataset.bg = ms.bgMode || 'transparent';
+  if ($('obsMsPreview')) $('obsMsPreview').innerHTML = renderMilestoneBoardPreviewHtml(g);
+  if ($('obsMsUrlBox')) $('obsMsUrlBox').textContent = buildGoalObsUrl('milestones', !obsMsRevealed);
+  if ($('obsMsRevealBtn')) $('obsMsRevealBtn').textContent = obsMsRevealed ? 'Hide URL' : 'Show Full URL';
+  if ($('omLayout')) $('omLayout').value = ms.layout || 'vertical';
+  if ($('omMax')) $('omMax').value = String(ms.maxVisible || 5);
+  if ($('omBg')) $('omBg').value = ms.bgMode || 'transparent';
+  if ($('omPos')) $('omPos').value = ms.position || 'top-left';
+  if ($('omCardBg')) $('omCardBg').value = ms.cardBg || '#16161a';
+  if ($('omAccent')) $('omAccent').value = ms.accentColor || '#2997ff';
+  if ($('omOpacity')) $('omOpacity').value = String(ms.opacity ?? 92);
+  if ($('omWidth')) $('omWidth').value = String(ms.widthPx || 340);
+  if ($('omShowTotal')) $('omShowTotal').checked = ms.showTotal !== false;
+  if ($('omShowDone')) $('omShowDone').checked = ms.showCompleted !== false;
+  if ($('omShowBar')) $('omShowBar').checked = ms.showProgressBar !== false;
+  if ($('omShowAmt')) $('omShowAmt').checked = ms.showAmount !== false;
+}
+
+function renderObsDockPanel() {
+  if ($('obsDockIllustration') && !$('obsDockIllustration').innerHTML) {
+    $('obsDockIllustration').innerHTML = OBS_DOCK_GUIDE_SVG;
+  }
+  if ($('obsDockUrlBox')) $('obsDockUrlBox').textContent = buildDockUrl(!obsDockRevealed);
+  if ($('obsDockRevealBtn')) $('obsDockRevealBtn').textContent = obsDockRevealed ? 'Hide URL' : 'Show Full URL';
+}
+
+function renderGoalsUi() {
+  syncGoalSelectBoxes();
+  const g = activeGoalObj();
+  if (!g) return;
+  const cur = g.baseCurrency || getCurrency();
+  const bs = g.barStyle || {};
+  const pr = g.progress || { collectedAmount: 0, activeTarget: 0, unlockedCount: 0, totalMilestones: 0 };
+
+  if ($('goalDeleteBtn')) $('goalDeleteBtn').hidden = goalsList.length <= 1;
+  if ($('goalLivePreviewBox')) $('goalLivePreviewBox').innerHTML = renderGoalBarPreviewHtml(g);
+
+  const isMulti = g.mode === 'multi';
+  if ($('goalModeBadge')) {
+    $('goalModeBadge').textContent = isMulti ? `Multi-Target (${pr.unlockedCount}/${pr.totalMilestones})` : 'Single Target';
+    $('goalModeBadge').className = isMulti ? 'pill pill-accent' : 'pill';
+  }
+  if ($('goalTitleIn') && document.activeElement !== $('goalTitleIn')) $('goalTitleIn').value = g.title;
+  if ($('goalMultiChk')) $('goalMultiChk').checked = isMulti;
+  if ($('goalMultiDispWrap')) $('goalMultiDispWrap').hidden = !isMulti;
+  if ($('goalMultiDispSel')) $('goalMultiDispSel').value = bs.multiDisplayMode || 'active_only';
+
+  if ($('goalHideBarChk')) $('goalHideBarChk').checked = Boolean(bs.hideProgressBar);
+  if ($('goalHideAmtChk')) $('goalHideAmtChk').checked = Boolean(bs.hideAmount);
+  if ($('goalShowPctChk')) $('goalShowPctChk').checked = Boolean(bs.showPercentage);
+  if ($('goalShowCodeChk')) $('goalShowCodeChk').checked = bs.showCurrencyCode !== false;
+  const hasPayout = Boolean(activeProfile?.payoutCurrency);
+  if ($('goalShowPayoutWrap')) $('goalShowPayoutWrap').hidden = !hasPayout;
+  if ($('goalShowPayoutChk')) $('goalShowPayoutChk').checked = Boolean(bs.showPayoutEquivalent);
+
+  if ($('goalAutoTrackChk')) $('goalAutoTrackChk').checked = g.autoTrack !== false;
+  if ($('goalCollectedLbl')) $('goalCollectedLbl').textContent = `Amount Collected (${cur})`;
+  if ($('goalCollectedIn') && document.activeElement !== $('goalCollectedIn')) $('goalCollectedIn').value = String(g.collectedAmount);
+  if ($('goalTargetLbl')) $('goalTargetLbl').textContent = `Target Amount (${cur})`;
+  if ($('goalTargetIn') && document.activeElement !== $('goalTargetIn')) $('goalTargetIn').value = String(g.targetAmount);
+  if ($('goalNewMsAmtLbl')) $('goalNewMsAmtLbl').textContent = `Target Amount (${cur})`;
+
+  if ($('goalFromDate') && !$('goalFromDate').value) {
+    const dt = new Date(g.sinceMs > 0 ? g.sinceMs : Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    $('goalFromDate').value = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+    $('goalFromTime').value = g.sinceMs > 0 ? `${pad(dt.getHours())}:${pad(dt.getMinutes())}` : '00:00';
+  }
+
+  if ($('goalSingleTargetCard')) $('goalSingleTargetCard').hidden = isMulti;
+  if ($('goalMultiSummaryCard')) $('goalMultiSummaryCard').hidden = !isMulti;
+  if ($('goalMsSingleNotice')) $('goalMsSingleNotice').hidden = isMulti;
+  if ($('goalMsCountPill')) $('goalMsCountPill').textContent = `${pr.unlockedCount} / ${pr.totalMilestones} reached`;
+
+  const sumList = $('goalMultiSummaryList');
+  if (sumList) {
+    sumList.replaceChildren();
+    if (!g.milestones.length) {
+      sumList.innerHTML = '<p class="helper-text">No milestones yet. Switch to Custom Milestones to add targets.</p>';
+    } else {
+      for (const m of g.milestones) {
+        const row = document.createElement('div');
+        row.className = 'fin-deduct-row';
+        row.style.cssText = 'padding:6px 10px;border-radius:9px;background:var(--surface);';
+        row.innerHTML = `<span>${m.reached ? '<strong style="color:var(--success);">✓</strong> ' : ''}${escHtml(m.label)}</span><strong style="font-family:var(--font-mono);">${escHtml(fmtGoalMoney(m.amount, cur, bs.showCurrencyCode !== false))}</strong>`;
+        sumList.append(row);
+      }
+    }
+  }
+
+  const msList = $('goalMsList');
+  if (msList) {
+    msList.replaceChildren();
+    if (!g.milestones.length) {
+      msList.innerHTML = '<p class="helper-text" style="padding:14px 0;text-align:center;">No milestones added yet. Use Add Milestone on the right.</p>';
+    } else {
+      g.milestones.forEach((m, idx) => {
+        const row = document.createElement('div');
+        row.className = `goal-ms-editor-row${m.reached ? ' is-reached' : ''}`;
+        row.innerHTML = `
+          <span style="text-align:center;font-weight:800;color:${m.reached ? 'var(--success)' : 'var(--muted)'};">${m.reached ? '✓' : (idx + 1)}</span>
+          <input type="number" min="0.01" step="any" value="${m.amount}" aria-label="Milestone ${idx + 1} target amount" data-ms-id="${escHtml(m.id)}" data-ms-f="amount">
+          <input type="text" maxlength="80" value="${escHtml(m.label)}" aria-label="Milestone ${idx + 1} title" data-ms-id="${escHtml(m.id)}" data-ms-f="label">
+          <button type="button" class="btn btn-link btn-sm" style="color:var(--danger);" data-rm-ms="${escHtml(m.id)}">Remove</button>
+        `;
+        msList.append(row);
+      });
+    }
+  }
+
+  renderObsGoalAndMsPreviews();
+}
+
+function setGoalSavedPill(state) {
+  const el = $('goalAutoSavedPill');
+  if (!el) return;
+  el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
+  el.textContent = state === 'saving' ? 'Saving…' : 'Auto-saved ✓';
+}
+
+async function patchActiveGoal(patch, toastMsg = '') {
+  const g = activeGoalObj();
+  if (!g) return null;
+  setGoalSavedPill('saving');
+  const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}`, { method: 'PUT', body: patch });
+  if (r.ok && r.data?.goals) {
+    goalsList = r.data.goals;
+    renderGoalsUi();
+    renderHomeGoalPulse(goalsList);
+    setGoalSavedPill('saved');
+    if (toastMsg) showToast(toastMsg);
+    return r.data.goal;
+  }
+  setGoalSavedPill('saved');
+  return null;
+}
+
+function scheduleGoalPatch(patch) {
+  setGoalSavedPill('saving');
+  if (goalSaveTimer) clearTimeout(goalSaveTimer);
+  goalSaveTimer = setTimeout(() => {
+    goalSaveTimer = null;
+    patchActiveGoal(patch);
+  }, 380);
+}
+
+async function loadGoals() {
+  const r = await api('/api/goals');
+  if (r.ok && Array.isArray(r.data?.goals)) {
+    goalsList = r.data.goals;
+    if (!selectedGoalId || !goalsList.some((g) => g.goalId === selectedGoalId)) {
+      selectedGoalId = goalsList[0]?.goalId || '';
+    }
+    renderGoalsUi();
+    renderHomeGoalPulse(goalsList);
   }
 }
 
@@ -2662,7 +3084,7 @@ function bindAllEvents() {
     c.addEventListener('input', onEdit);
     c.addEventListener('change', onEdit);
   });
-  $('obsCopyBtn').addEventListener('click', () => copyText(buildObsUrl(false), 'Copied OBS Browser Source URL'));
+  $('obsCopyBtn').addEventListener('click', () => copyText(buildObsUrl(false), 'Copied Timer OBS URL'));
   $('obsRevealBtn').addEventListener('click', () => { obsRevealed = !obsRevealed; applyObsPreview(); });
   $('obsRushBtn').addEventListener('click', async () => {
     if (overlayDirty) await flushOverlaySave({ showNotice: false });
@@ -2672,6 +3094,233 @@ function bindAllEvents() {
     showToast(overlayCfg.rushOn ? 'Billing Rush active' : 'Billing Rush stopped');
   });
   $('ovSaveBtn').addEventListener('click', () => flushOverlaySave({ showNotice: true }));
+
+  // Sidebar collapse & Goals / OBS Studio tab switching
+  $('sidebarToggleBtn')?.addEventListener('click', () => {
+    const next = document.body.classList.toggle('sidebar-collapsed');
+    try { localStorage.setItem('st_sidebar_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
+  });
+  document.querySelectorAll('[data-goal-tab]').forEach((b) => {
+    b.addEventListener('click', () => switchGoalTab(b.dataset.goalTab));
+  });
+  document.querySelectorAll('[data-obs-tab]').forEach((b) => {
+    b.addEventListener('click', () => switchObsTab(b.dataset.obsTab));
+  });
+
+  // Goals & Milestones complete interactive wiring
+  const onGoalSelected = (selId) => {
+    selectedGoalId = $(selId).value;
+    renderGoalsUi();
+  };
+  ['goalSelect', 'obsGoalSelect', 'obsMsSelect'].forEach((id) => {
+    $(id)?.addEventListener('change', () => onGoalSelected(id));
+  });
+  $('goalNewBtn')?.addEventListener('click', async () => {
+    const r = await api('/api/goals', { method: 'POST', body: { title: `Goal #${goalsList.length + 1}` } });
+    if (r.ok && r.data?.goal) {
+      goalsList = r.data.goals || goalsList;
+      selectedGoalId = r.data.goal.goalId;
+      renderGoalsUi();
+      renderHomeGoalPulse(goalsList);
+      $('goalTitleIn')?.focus();
+      $('goalTitleIn')?.select();
+      showToast(`Created "${r.data.goal.title}"`);
+    }
+  });
+  $('goalDeleteBtn')?.addEventListener('click', async () => {
+    const g = activeGoalObj();
+    if (!g || goalsList.length <= 1) return;
+    const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}`, { method: 'DELETE' });
+    if (r.ok && Array.isArray(r.data?.goals)) {
+      goalsList = r.data.goals;
+      selectedGoalId = goalsList[0]?.goalId || '';
+      renderGoalsUi();
+      renderHomeGoalPulse(goalsList);
+      showToast('Deleted goal');
+    }
+  });
+  $('goalCopyObsBtn')?.addEventListener('click', () => copyText(buildGoalObsUrl('goal', false), 'Copied Donation Goal OBS URL'));
+  $('goalOpenObsBtn')?.addEventListener('click', () => { switchView('overlay'); switchObsTab('goal'); });
+  $('goalOpenMsObsBtn')?.addEventListener('click', () => { switchView('overlay'); switchObsTab('milestones'); });
+  $('obsMsEditBtn')?.addEventListener('click', () => { switchView('goals'); switchGoalTab('milestones'); });
+  $('goalJumpMsBtn')?.addEventListener('click', () => switchGoalTab('milestones'));
+  $('goalEnableMultiBtn')?.addEventListener('click', () => patchActiveGoal({ mode: 'multi' }, 'Enabled Multi-Target Mode'));
+
+  $('goalTitleIn')?.addEventListener('input', () => {
+    const g = activeGoalObj();
+    if (!g) return;
+    g.title = $('goalTitleIn').value || 'Donation Goal';
+    $('goalLivePreviewBox').innerHTML = renderGoalBarPreviewHtml(g);
+    scheduleGoalPatch({ title: $('goalTitleIn').value });
+  });
+  $('goalMultiChk')?.addEventListener('change', () => {
+    patchActiveGoal({ mode: $('goalMultiChk').checked ? 'multi' : 'single' }, $('goalMultiChk').checked ? 'Multi-Target Mode enabled' : 'Single-Target Mode enabled');
+  });
+  $('goalMultiDispSel')?.addEventListener('change', () => {
+    patchActiveGoal({ barStyle: { multiDisplayMode: $('goalMultiDispSel').value } });
+  });
+  [
+    ['goalHideBarChk', 'hideProgressBar'],
+    ['goalHideAmtChk', 'hideAmount'],
+    ['goalShowPctChk', 'showPercentage'],
+    ['goalShowCodeChk', 'showCurrencyCode'],
+    ['goalShowPayoutChk', 'showPayoutEquivalent'],
+  ].forEach(([id, key]) => {
+    $(id)?.addEventListener('change', () => {
+      const checked = $(id).checked;
+      patchActiveGoal({ barStyle: { [key]: checked }, ...(key === 'showCurrencyCode' || key === 'showPayoutEquivalent' ? { boardStyle: { [key]: checked } } : {}) });
+    });
+  });
+
+  $('goalAutoTrackChk')?.addEventListener('change', () => {
+    patchActiveGoal({ autoTrack: $('goalAutoTrackChk').checked }, $('goalAutoTrackChk').checked ? 'Auto-tracking enabled' : 'Auto-tracking paused');
+  });
+  $('goalSaveAmtBtn')?.addEventListener('click', () => {
+    const amt = Math.max(0, Number($('goalCollectedIn').value) || 0);
+    patchActiveGoal({ collectedAmount: amt }, 'Saved collected amount');
+  });
+  $('goalResetAmtBtn')?.addEventListener('click', () => {
+    patchActiveGoal({ collectedAmount: 0 }, 'Reset collected amount to 0');
+  });
+  $('goalSaveTargetBtn')?.addEventListener('click', () => {
+    const tgt = Math.max(0, Number($('goalTargetIn').value) || 0);
+    patchActiveGoal({ targetAmount: tgt }, tgt === 0 ? 'Removed target (open counter)' : 'Saved target amount');
+  });
+
+  document.querySelectorAll('[data-goal-preset]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const g = activeGoalObj();
+      if (!g) return;
+      const preset = b.dataset.goalPreset;
+      const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}/calculate`, { method: 'POST', body: { preset } });
+      if (r.ok && r.data?.goals) {
+        goalsList = r.data.goals;
+        if (r.data.sinceMs > 0) {
+          const dt = new Date(r.data.sinceMs);
+          const pad = (n) => String(n).padStart(2, '0');
+          $('goalFromDate').value = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+          $('goalFromTime').value = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+        }
+        renderGoalsUi();
+        renderHomeGoalPulse(goalsList);
+        showToast(`Calculated ${fmtGoalMoney(r.data.calculatedTotal, g.baseCurrency, g.barStyle?.showCurrencyCode !== false)} from ${r.data.matchedCount} donation(s)`);
+      }
+    });
+  });
+
+  $('goalCalcSetBtn')?.addEventListener('click', async () => {
+    const g = activeGoalObj();
+    if (!g) return;
+    const dateVal = $('goalFromDate').value;
+    const timeVal = $('goalFromTime').value || '00:00';
+    let sinceMs = 0;
+    if (dateVal) {
+      const parsed = Date.parse(`${dateVal}T${timeVal}:00`);
+      if (Number.isFinite(parsed)) sinceMs = parsed;
+    }
+    const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}/calculate`, { method: 'POST', body: { sinceMs } });
+    if (r.ok && r.data?.goals) {
+      goalsList = r.data.goals;
+      renderGoalsUi();
+      renderHomeGoalPulse(goalsList);
+      showToast(`Calculated ${fmtGoalMoney(r.data.calculatedTotal, g.baseCurrency, g.barStyle?.showCurrencyCode !== false)} from ${r.data.matchedCount} donation(s)`);
+    }
+  });
+
+  $('goalAddMsBtn')?.addEventListener('click', async () => {
+    const g = activeGoalObj();
+    if (!g) return;
+    const amt = Number($('goalNewMsAmt').value);
+    const label = $('goalNewMsLabel').value.trim();
+    if (!Number.isFinite(amt) || amt <= 0) { showToast('Enter a valid target amount'); return; }
+    const nextMs = [...g.milestones.map(({ id, amount, label: lbl }) => ({ id, amount, label: lbl })), { amount: amt, label: label || `Milestone #${g.milestones.length + 1}` }];
+    $('goalNewMsAmt').value = '';
+    $('goalNewMsLabel').value = '';
+    await patchActiveGoal({ milestones: nextMs }, 'Added custom milestone');
+  });
+
+  $('goalMsList')?.addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm-ms]');
+    if (!rm) return;
+    const g = activeGoalObj();
+    if (!g) return;
+    const nextMs = g.milestones.filter((m) => m.id !== rm.dataset.rmMs).map(({ id, amount, label }) => ({ id, amount, label }));
+    await patchActiveGoal({ milestones: nextMs }, 'Removed milestone');
+  });
+  $('goalMsList')?.addEventListener('change', async (e) => {
+    if (!e.target.matches('[data-ms-id][data-ms-f]')) return;
+    const g = activeGoalObj();
+    if (!g) return;
+    const nextMs = g.milestones.map((m) => {
+      const amtIn = $('goalMsList').querySelector(`[data-ms-id="${CSS.escape(m.id)}"][data-ms-f="amount"]`);
+      const lblIn = $('goalMsList').querySelector(`[data-ms-id="${CSS.escape(m.id)}"][data-ms-f="label"]`);
+      return {
+        id: m.id,
+        amount: Math.max(0.01, Number(amtIn?.value) || m.amount),
+        label: (lblIn?.value || '').trim() || m.label,
+      };
+    });
+    await patchActiveGoal({ milestones: nextMs }, 'Saved milestone');
+  });
+
+  // OBS Studio -> Goal Bar & Milestone Board & Dock styling & copy controls
+  $('obsGoalCopyBtn')?.addEventListener('click', () => copyText(buildGoalObsUrl('goal', false), 'Copied Donation Goal OBS URL'));
+  $('obsGoalRevealBtn')?.addEventListener('click', () => { obsGoalRevealed = !obsGoalRevealed; renderObsGoalAndMsPreviews(); });
+  $('obsMsCopyBtn')?.addEventListener('click', () => copyText(buildGoalObsUrl('milestones', false), 'Copied Milestone Board OBS URL'));
+  $('obsMsRevealBtn')?.addEventListener('click', () => { obsMsRevealed = !obsMsRevealed; renderObsGoalAndMsPreviews(); });
+  $('obsDockCopyBtn')?.addEventListener('click', () => copyText(buildDockUrl(false), 'Copied OBS Control Dock URL'));
+  $('obsDockRevealBtn')?.addEventListener('click', () => { obsDockRevealed = !obsDockRevealed; renderObsDockPanel(); });
+
+  const saveBarStyleNow = () => {
+    const rawOp = Number($('ogOpacity').value);
+    const opacity = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 95;
+    patchActiveGoal({
+      barStyle: {
+        bgMode: $('ogBg').value,
+        position: $('ogPos').value,
+        themePreset: $('ogTheme').value,
+        cardBg: $('ogCardBg').value,
+        accentColor: $('ogAccent').value,
+        opacity,
+        widthPx: Number($('ogWidth').value) || 540,
+      },
+    });
+  };
+  $('ogTheme')?.addEventListener('change', () => {
+    const p = GOAL_THEME_MAP[$('ogTheme').value];
+    if (p) {
+      $('ogCardBg').value = p.cardBg;
+      $('ogAccent').value = p.accentColor;
+      $('ogOpacity').value = String(p.opacity);
+    }
+    saveBarStyleNow();
+  });
+  [$('ogBg'), $('ogPos'), $('ogCardBg'), $('ogAccent')].forEach((c) => c?.addEventListener('change', saveBarStyleNow));
+  [$('ogOpacity'), $('ogWidth')].forEach((c) => c?.addEventListener('change', saveBarStyleNow));
+
+  const saveBoardStyleNow = () => {
+    const rawOp = Number($('omOpacity').value);
+    const opacity = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 92;
+    patchActiveGoal({
+      boardStyle: {
+        layout: $('omLayout').value,
+        maxVisible: Number($('omMax').value) || 5,
+        bgMode: $('omBg').value,
+        position: $('omPos').value,
+        cardBg: $('omCardBg').value,
+        accentColor: $('omAccent').value,
+        opacity,
+        widthPx: Number($('omWidth').value) || 340,
+        showTotal: $('omShowTotal').checked,
+        showCompleted: $('omShowDone').checked,
+        showProgressBar: $('omShowBar').checked,
+        showAmount: $('omShowAmt').checked,
+      },
+    });
+  };
+  [$('omLayout'), $('omMax'), $('omBg'), $('omPos'), $('omCardBg'), $('omAccent'), $('omOpacity'), $('omWidth'), $('omShowTotal'), $('omShowDone'), $('omShowBar'), $('omShowAmt')].forEach((c) => {
+    c?.addEventListener('change', saveBoardStyleNow);
+  });
 
   // Tunnel & Webhooks & Simulator
   $('tunnelStartBtn').addEventListener('click', async () => {

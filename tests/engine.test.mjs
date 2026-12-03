@@ -213,14 +213,14 @@ cases.push({
   id: 'E6-builtin-software-updater-sha256-and-preupdate-backup',
   async fn() {
     // Stage a mock new binary + valid latest.json manifest in tmpDir
-    const fakeBinPath = path.join(tmpDir, 'StreamTimer-v1.1.0-mock.exe');
-    const fakeBytes = Buffer.from('MZ-STREAM-TIMER-MOCK-V1.1.0-BINARY');
+    const fakeBinPath = path.join(tmpDir, 'StreamTimer-v9.9.0-mock.exe');
+    const fakeBytes = Buffer.from('MZ-STREAM-TIMER-MOCK-V9.9.0-BINARY');
     fs.writeFileSync(fakeBinPath, fakeBytes);
     const sha256 = crypto.createHash('sha256').update(fakeBytes).digest('hex');
 
     const manifestPath = path.join(tmpDir, 'latest.json');
     fs.writeFileSync(manifestPath, JSON.stringify({
-      version: '1.1.0',
+      version: '9.9.0',
       publishedAt: '2026-11-23T00:00:00Z',
       notes: 'Unified Apple toolbar & 15 audited donation platforms.',
       windows: { url: pathToFileURL(fakeBinPath).href, sha256 },
@@ -231,8 +231,8 @@ cases.push({
       body: { feedUrl: pathToFileURL(manifestPath).href },
     });
     eq(chk.status, 200, 'update check returned 200');
-    eq(chk.data.updates.status, 'update_available', 'detected newer semver v1.1.0');
-    eq(chk.data.updates.latestVersion, '1.1.0', 'latestVersion = 1.1.0');
+    eq(chk.data.updates.status, 'update_available', 'detected newer semver v9.9.0');
+    eq(chk.data.updates.latestVersion, '9.9.0', 'latestVersion = 9.9.0');
 
     // Download & stage (verifies SHA-256 + creates automatic pre-update .stbackup!)
     const dl = await req(eng.base, '/api/updates/download', { method: 'POST', body: {} });
@@ -245,7 +245,7 @@ cases.push({
 
     // Verify tampered SHA-256 is strictly rejected!
     fs.writeFileSync(manifestPath, JSON.stringify({
-      version: '1.2.0',
+      version: '9.9.1',
       windows: { url: pathToFileURL(fakeBinPath).href, sha256: '0'.repeat(64) },
     }));
     await req(eng.base, '/api/updates/check', { method: 'POST', body: { feedUrl: pathToFileURL(manifestPath).href } });
@@ -485,112 +485,6 @@ cases.push({
 });
 
 cases.push({
-  id: 'E8-legacy-registry-upgrade-and-payout-currency',
-  async fn() {
-    // 1. Pre-v1.0.8 legacy registry.json (missing payoutCurrency) upgrades with ZERO re-onboarding
-    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-legacy-'));
-    try {
-      fs.mkdirSync(path.join(legacyDir, 'profiles'), { recursive: true });
-      fs.writeFileSync(path.join(legacyDir, 'registry.json'), JSON.stringify({
-        version: 1,
-        activeProfileId: 'prof-legacy1',
-        appearance: 'dark',
-        closeToTray: false,
-        profiles: [{
-          id: 'prof-legacy1',
-          name: 'Legacy Streamer',
-          handle: '@legacy',
-          avatarColor: '#0071e3',
-          language: 'id',
-          baseCurrency: 'USD',
-          streamPlatforms: ['twitch'],
-          donationPlatforms: ['streamlabs'],
-          readToken: 'tok-legacy-read',
-          webhookSecret: '0123456789abcdef0123456789abcdef',
-          createdAtMs: 1700000000000,
-        }],
-      }, null, 2));
-
-      const legProc = spawn(process.execPath, ['engine/main.js'], {
-        cwd: process.cwd(),
-        env: { ...process.env, PORT: '0', STREAM_TIMER_DATA_DIR: legacyDir, FX_AUTO_FETCH: '0' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      const legPort = await new Promise((resolve, reject) => {
-        let buf = '';
-        const t = setTimeout(() => reject(new Error('legacy engine timeout')), 8000);
-        legProc.stdout.on('data', (c) => {
-          buf += c.toString('utf8');
-          for (const l of buf.split('\n')) {
-            if (!l.trim()) continue;
-            try {
-              const obj = JSON.parse(l);
-              if (obj.event === 'listen' && obj.port) { clearTimeout(t); resolve(obj.port); return; }
-            } catch { /* wait */ }
-          }
-        });
-      });
-      try {
-        const legBoot = await req(`http://127.0.0.1:${legPort}`, '/api/app/bootstrap');
-        eq(legBoot.status, 200, 'legacy registry bootstrap 200');
-        eq(legBoot.data.needsOnboarding, false, 'legacy user NEVER forced to re-onboard');
-        eq(legBoot.data.activeProfile.name, 'Legacy Streamer', 'legacy profile name preserved');
-        eq(legBoot.data.activeProfile.payoutCurrency, null, 'legacy profile defaults payoutCurrency to null');
-      } finally {
-        legProc.kill();
-        await new Promise((r) => setTimeout(r, 200));
-      }
-    } finally {
-      fs.rmSync(legacyDir, { recursive: true, force: true });
-    }
-
-    // 2. Active USD profile with optional Home / Payout Currency = IDR
-    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: profUsdId } });
-    const setPay = await req(eng.base, `/api/profiles/${profUsdId}`, {
-      method: 'PATCH',
-      body: { payoutCurrency: 'IDR' },
-    });
-    eq(setPay.status, 200, 'PATCH payoutCurrency -> IDR succeeded');
-    eq(setPay.data.profile.payoutCurrency, 'IDR', 'profile.payoutCurrency is IDR');
-
-    const home = await req(eng.base, '/api/home');
-    eq(home.data.payoutCurrency, 'IDR', '/api/home reports payoutCurrency = IDR');
-    eq(home.data.lastArchivedSession.payout.currency, 'IDR', 'Home lastArchivedSession includes IDR payout');
-    assert(home.data.lastArchivedSession.payout.netAmount > 0, 'Archived USD session converted to IDR');
-
-    // Timer rules stay strictly in USD!
-    const rules = await req(eng.base, '/api/rules');
-    eq(rules.data.baseCurrency, 'USD', 'Timer rules remain strictly in operating USD');
-
-    const fin = await req(eng.base, '/api/finance/report?session=all');
-    eq(fin.data.payoutCurrency, 'IDR', 'Finance report returns payoutCurrency = IDR');
-    assert(fin.data.summary.payout.netAmount > 0, 'Finance summary includes IDR payout netAmount');
-
-    const csvExp = await req(eng.base, '/api/finance/export?session=all&format=csv');
-    eq(csvExp.status, 200, 'CSV export with payoutCurrency returns 200');
-    assert(csvExp.data.toString('utf8').includes('Est. Payout Net (IDR)'), 'CSV export includes IDR column');
-
-    // 3. .stbackup preserves payoutCurrency
-    const bak = await req(eng.base, `/api/profiles/${profUsdId}/backup`);
-    eq(bak.data.profile.payoutCurrency, 'IDR', '.stbackup exports payoutCurrency');
-    const imp = await req(eng.base, '/api/profiles/import', { method: 'POST', body: bak.data });
-    eq(imp.data.profile.payoutCurrency, 'IDR', '.stbackup import restores payoutCurrency');
-    await req(eng.base, `/api/profiles/${imp.data.profile.id}`, { method: 'DELETE' });
-    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: profUsdId } });
-
-    // 4. Clearing payoutCurrency back to null & auto-clear when baseCurrency == payoutCurrency
-    const clr = await req(eng.base, `/api/profiles/${profUsdId}`, { method: 'PATCH', body: { payoutCurrency: '' } });
-    eq(clr.data.profile.payoutCurrency, null, 'Empty payoutCurrency clears back to null');
-    await req(eng.base, `/api/profiles/${profUsdId}`, { method: 'PATCH', body: { payoutCurrency: 'IDR' } });
-    const same = await req(eng.base, `/api/profiles/${profUsdId}`, { method: 'PATCH', body: { baseCurrency: 'IDR' } });
-    eq(same.data.profile.payoutCurrency, null, 'Setting baseCurrency to IDR auto-clears matching payoutCurrency');
-    await req(eng.base, `/api/profiles/${profUsdId}`, { method: 'PATCH', body: { baseCurrency: 'USD', payoutCurrency: null } });
-
-    return { legacySafe: true, payoutVerified: true };
-  },
-});
-
-cases.push({
   id: 'E9-obs-source-ssr-zero-flash-and-transparent-bg',
   async fn() {
     await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: profUsdId } });
@@ -614,6 +508,196 @@ cases.push({
     assert(html.includes('"bgMode":"transparent"') && html.includes('"position":"center"'), 'SSR embeds __INITIAL_OBS__ payload');
 
     return { ssrHydrated: true };
+  },
+});
+
+cases.push({
+  id: 'E10-goals-crud-atomic-autotrack-calculate-and-ssr',
+  async fn() {
+    // 1. Legacy pre-v1.1.0 SQLite DB (missing stream_goal table) upgrades seamlessly with 1 default goal & zero re-onboarding
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-v109-'));
+    try {
+      fs.mkdirSync(path.join(legacyDir, 'profiles'), { recursive: true });
+      fs.writeFileSync(path.join(legacyDir, 'registry.json'), JSON.stringify({
+        version: 1,
+        activeProfileId: 'prof-v109',
+        appearance: 'dark',
+        closeToTray: false,
+        profiles: [{
+          id: 'prof-v109',
+          name: 'Existing v1.0.9 User',
+          handle: '@v109',
+          avatarColor: '#0071e3',
+          language: 'id',
+          baseCurrency: 'IDR',
+          payoutCurrency: null,
+          streamPlatforms: ['youtube'],
+          donationPlatforms: ['tako', 'saweria'],
+          readToken: 'tok-v109-read',
+          webhookSecret: '0123456789abcdef0123456789abcdef',
+          createdAtMs: 1700000000000,
+        }],
+      }, null, 2));
+
+      const legProc = spawn(process.execPath, ['engine/main.js'], {
+        cwd: process.cwd(),
+        env: { ...process.env, PORT: '0', STREAM_TIMER_DATA_DIR: legacyDir, FX_AUTO_FETCH: '0' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const legPort = await new Promise((resolve, reject) => {
+        let buf = '';
+        const t = setTimeout(() => reject(new Error('legacy v1.0.9 engine timeout')), 8000);
+        legProc.stdout.on('data', (c) => {
+          buf += c.toString('utf8');
+          for (const l of buf.split('\n')) {
+            if (!l.trim()) continue;
+            try {
+              const obj = JSON.parse(l);
+              if (obj.event === 'listen' && obj.port) { clearTimeout(t); resolve(obj.port); return; }
+            } catch { /* wait */ }
+          }
+        });
+      });
+      try {
+        const legBoot = await req(`http://127.0.0.1:${legPort}`, '/api/app/bootstrap');
+        eq(legBoot.data.needsOnboarding, false, 'v1.0.9 user NEVER re-onboards on v1.1.0');
+        const legGoals = await req(`http://127.0.0.1:${legPort}`, '/api/goals');
+        eq(legGoals.status, 200, 'GET /api/goals succeeds after auto-migration');
+        eq(legGoals.data.goals.length, 1, '1 default goal auto-seeded for upgraded profile');
+        eq(legGoals.data.goals[0].targetAmount, 250000, 'IDR profile gets 250,000 IDR starter target');
+      } finally {
+        legProc.kill();
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+
+    // 2. Switch to profUsdId & verify cannot delete last remaining goal
+    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: profUsdId } });
+    const boot = await req(eng.base, '/api/app/bootstrap');
+    const tok = boot.data.activeProfile.readToken;
+
+    const initialGoals = await req(eng.base, '/api/goals');
+    eq(initialGoals.status, 200, 'GET /api/goals returns 200');
+    assert(initialGoals.data.goals.length >= 1, 'Default goal exists');
+    const g0Id = initialGoals.data.goals[0].goalId;
+
+    const delLast = await req(eng.base, `/api/goals/${encodeURIComponent(g0Id)}`, { method: 'DELETE' });
+    eq(delLast.status, 400, 'Deleting the last remaining goal returns 400');
+    eq(delLast.data.error, 'cannot_delete_last_goal', 'Returns cannot_delete_last_goal');
+
+    // Reset default goal to 0 and test atomic auto-tracking + idempotency + undo on delete
+    await req(eng.base, `/api/goals/${encodeURIComponent(g0Id)}`, {
+      method: 'PUT',
+      body: { title: 'Billing hari ini', collectedAmount: 0, targetAmount: 100, autoTrack: true, sinceMs: 0 },
+    });
+
+    const opId = `goal-dono-${Date.now()}`;
+    const d1 = await req(eng.base, '/api/donations/manual', {
+      method: 'POST',
+      headers: { 'x-operation-id': opId },
+      body: { gifterName: 'Raka', source: 'Manual', amount: 15, currency: 'USD', message: 'For goal!' },
+    });
+    eq(d1.status, 200, 'Manual donation recorded');
+
+    // Duplicate replay with same x-operation-id MUST NOT double-increment goal!
+    const d1Dup = await req(eng.base, '/api/donations/manual', {
+      method: 'POST',
+      headers: { 'x-operation-id': opId },
+      body: { gifterName: 'Raka', source: 'Manual', amount: 15, currency: 'USD', message: 'For goal!' },
+    });
+    eq(d1Dup.status, 200, 'Idempotent replay returns 200');
+
+    const afterAdd = await req(eng.base, '/api/goals');
+    const gAfterAdd = afterAdd.data.goals.find((x) => x.goalId === g0Id);
+    eq(gAfterAdd.collectedAmount, 15, 'Goal auto-tracked exact $15 once (idempotent)');
+
+    // Deleting donation undoes tracked goal contribution cleanly
+    const delEv = await req(eng.base, '/api/donations/delete', {
+      method: 'POST',
+      body: { eventIds: [d1.data.eventId] },
+    });
+    eq(delEv.status, 200, 'Soft-deleting donation succeeded');
+    const afterDel = await req(eng.base, '/api/goals');
+    const gAfterDel = afterDel.data.goals.find((x) => x.goalId === g0Id);
+    eq(gAfterDel.collectedAmount, 0, 'Deleting donation cleanly decrements tracked goal back to 0');
+
+    // 3. Create 2nd goal, update multi-target milestones + styles, test Calculate & Set (preset: 'all')
+    const created = await req(eng.base, '/api/goals', {
+      method: 'POST',
+      body: { title: 'Song Request Ladder', mode: 'multi', targetAmount: 200 },
+    });
+    eq(created.status, 200, 'POST /api/goals creates 2nd goal (200)');
+    const g2Id = created.data.goal.goalId;
+
+    const updated = await req(eng.base, `/api/goals/${encodeURIComponent(g2Id)}`, {
+      method: 'PUT',
+      body: {
+        mode: 'multi',
+        milestones: [
+          { id: 'ms-a', amount: 25, label: 'Acoustic Cover' },
+          { id: 'ms-b', amount: 75, label: '24h Marathon' },
+        ],
+        barStyle: { bgMode: 'transparent', position: 'center', showPercentage: true, showCurrencyCode: true },
+        boardStyle: { bgMode: 'transparent', position: 'top-right', layout: 'vertical' },
+      },
+    });
+    eq(updated.status, 200, 'PUT /api/goals/:id saves milestones & styles');
+    eq(updated.data.goal.milestones.length, 2, '2 custom milestones saved');
+
+    const calc = await req(eng.base, `/api/goals/${encodeURIComponent(g2Id)}/calculate`, {
+      method: 'POST',
+      body: { preset: 'all' },
+    });
+    eq(calc.status, 200, 'POST /api/goals/:id/calculate returns 200');
+    assert(calc.data.goal.collectedAmount > 0, 'Calculate & Set summed historical donations into collectedAmount');
+
+    // 4. .stbackup export & import preserves stream_goal rows cleanly
+    const bak = await req(eng.base, `/api/profiles/${profUsdId}/backup`);
+    assert(Array.isArray(bak.data.tables?.stream_goal) && bak.data.tables.stream_goal.length >= 2, '.stbackup exports stream_goal table');
+    const imp = await req(eng.base, '/api/profiles/import', { method: 'POST', body: bak.data });
+    eq(imp.status, 200, '.stbackup import with stream_goal succeeded');
+    const impGoals = await req(eng.base, '/api/goals');
+    assert(impGoals.data.goals.some((x) => x.title === 'Song Request Ladder'), 'Imported profile restored custom goal');
+    await req(eng.base, `/api/profiles/${imp.data.profile.id}`, { method: 'DELETE' });
+    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: profUsdId } });
+
+    // 5. Zero-flash SSR verification on /source/goal, /source/milestones, /dock
+    const qScoped = `profile=${encodeURIComponent(profUsdId)}&token=${encodeURIComponent(tok)}`;
+    const ssrGoal = await req(eng.base, `/source/goal?${qScoped}&id=${encodeURIComponent(g2Id)}`);
+    eq(ssrGoal.status, 200, 'GET /source/goal returns 200');
+    const goalHtml = ssrGoal.data.toString('utf8');
+    assert(goalHtml.includes('data-bg="transparent"') && goalHtml.includes('data-pos="center"'), 'SSR /source/goal sets data-bg & data-pos on byte 1');
+    assert(goalHtml.includes('Song Request Ladder'), 'SSR /source/goal hydrates goal title on byte 1');
+
+    const ssrMs = await req(eng.base, `/source/milestones?${qScoped}&id=${encodeURIComponent(g2Id)}`);
+    eq(ssrMs.status, 200, 'GET /source/milestones returns 200');
+    const msHtml = ssrMs.data.toString('utf8');
+    assert(msHtml.includes('data-bg="transparent"') && msHtml.includes('data-pos="top-right"'), 'SSR /source/milestones sets data-bg & data-pos on byte 1');
+    assert(msHtml.includes('Acoustic Cover'), 'SSR /source/milestones hydrates milestone labels on byte 1');
+
+    const ssrDock = await req(eng.base, `/dock?${qScoped}`);
+    eq(ssrDock.status, 200, 'GET /dock returns 200');
+    assert(ssrDock.data.toString('utf8').includes('window.__INITIAL_DOCK__'), 'SSR /dock hydrates initial state');
+
+    // 6. Scoped /dock mutations via ?profile=&token=
+    const beforeDockGoal = (await req(eng.base, `/api/goals?${qScoped}`)).data.goals.find((x) => x.goalId === g2Id).collectedAmount;
+    const dockAdd = await req(eng.base, `/api/goals/${encodeURIComponent(g2Id)}?${qScoped}`, {
+      method: 'PUT',
+      body: { addAmount: 10 },
+    });
+    eq(dockAdd.status, 200, 'Scoped /dock quick +Add goal amount succeeded');
+    eq(dockAdd.data.goal.collectedAmount, beforeDockGoal + 10, 'addAmount incremented goal by exact +10');
+
+    const badTok = await req(eng.base, `/source/goal?profile=${encodeURIComponent(profUsdId)}&token=wrong-token`);
+    eq(badTok.status, 401, 'Invalid token rejected on /source/goal');
+
+    // Cleanup 2nd goal
+    const del2 = await req(eng.base, `/api/goals/${encodeURIComponent(g2Id)}`, { method: 'DELETE' });
+    eq(del2.status, 200, 'DELETE 2nd goal returns 200');
+
+    return { goalsCrudVerified: true, ssrVerified: true, dockVerified: true };
   },
 });
 

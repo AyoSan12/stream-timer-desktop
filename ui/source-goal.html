@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" data-bg="__GOAL_BG__"__GOAL_BG_STYLE__>
+<head>
+<meta charset="utf-8">
+<title>Stream Timer | Donation Goal</title>
+<link rel="stylesheet" href="/source-goal.css">
+</head>
+<body data-bg="__GOAL_BG__"__GOAL_BG_STYLE__>
+<main id="stage" class="stage" data-pos="__GOAL_POS__">
+  <section id="card" class="__GOAL_CARD_CLASS__" style="__GOAL_CARD_STYLE__" aria-live="polite">
+    <div id="singleWrap">
+      <div class="goal-head">
+        <span id="goalTitle" class="goal-title">__GOAL_TITLE__</span>
+        <div class="goal-nums">
+          <span id="goalAmt" class="goal-amt"__GOAL_AMT_HIDDEN__>__GOAL_AMT__</span>
+          <span id="goalPct" class="goal-pct"__GOAL_PCT_HIDDEN__>__GOAL_PCT__</span>
+        </div>
+      </div>
+      <div id="goalPayout" class="goal-payout" hidden></div>
+      <div id="goalTrack" class="goal-track"__GOAL_BAR_HIDDEN__ style="margin-top:10px;">
+        <div id="goalFill" class="goal-fill" style="__GOAL_FILL_STYLE__"></div>
+      </div>
+    </div>
+    <div id="multiStack" class="goal-multi-stack" hidden></div>
+  </section>
+</main>
+<script>window.__INITIAL_GOAL__ = __GOAL_INIT_JSON__;</script>
+<script type="module">
+const qs = new URLSearchParams(window.location.search);
+const requestedId = qs.get('id') || window.__INITIAL_GOAL__?.goalId || '';
+const scopeQs = new URLSearchParams();
+if (qs.get('profile')) scopeQs.set('profile', qs.get('profile'));
+if (qs.get('token')) scopeQs.set('token', qs.get('token'));
+const scopeSuffix = scopeQs.toString() ? `?${scopeQs.toString()}` : '';
+
+const ZERO_DEC = new Set(['IDR', 'JPY', 'KRW', 'VND', 'CLP', 'PYG', 'UGX', 'RWF', 'ISK', 'HUF', 'KMF', 'GNF', 'XOF', 'XAF']);
+function fmtAmt(val, cur, showCode = true) {
+  const c = String(cur || 'USD').toUpperCase();
+  const dec = ZERO_DEC.has(c) ? 0 : 2;
+  const num = Number(val) || 0;
+  const loc = c === 'IDR' ? 'id-ID' : 'en-US';
+  try {
+    if (showCode) {
+      return `${c} ${new Intl.NumberFormat(loc, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num)}`;
+    }
+    return new Intl.NumberFormat(loc, { style: 'currency', currency: c, minimumFractionDigits: dec, maximumFractionDigits: dec }).format(num).replace(/\u00a0/g, ' ');
+  } catch {
+    return `${c} ${num.toFixed(dec)}`;
+  }
+}
+
+function hexToRgba(hex, alpha) {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(String(hex || ''));
+  if (!m) return `rgba(55, 40, 214, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+const stage = document.getElementById('stage');
+const card = document.getElementById('card');
+const singleWrap = document.getElementById('singleWrap');
+const goalTitle = document.getElementById('goalTitle');
+const goalAmt = document.getElementById('goalAmt');
+const goalPct = document.getElementById('goalPct');
+const goalPayout = document.getElementById('goalPayout');
+const goalTrack = document.getElementById('goalTrack');
+const goalFill = document.getElementById('goalFill');
+const multiStack = document.getElementById('multiStack');
+
+let goal = window.__INITIAL_GOAL__?.goal || null;
+let knownAppVersion = null;
+
+function esc(v) {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function render() {
+  if (!goal) return;
+  const s = goal.barStyle || {};
+  const pr = goal.progress || { collectedAmount: 0, activeTarget: 0, pct: 0 };
+  const cur = goal.baseCurrency || 'USD';
+  const showCode = s.showCurrencyCode !== false;
+
+  const bgMode = s.bgMode || 'transparent';
+  document.documentElement.dataset.bg = bgMode;
+  document.body.dataset.bg = bgMode;
+  if (bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(s.bgColor || '')) {
+    document.documentElement.style.backgroundColor = s.bgColor;
+    document.body.style.backgroundColor = s.bgColor;
+  } else {
+    document.documentElement.style.backgroundColor = '';
+    document.body.style.backgroundColor = '';
+  }
+
+  stage.dataset.pos = s.position || 'bottom-left';
+  const rawOp = Number(s.opacity);
+  const op = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 95;
+  card.classList.toggle('is-frameless', op === 0);
+  card.style.background = op === 0 ? 'transparent' : hexToRgba(s.cardBg || '#3728d6', (op / 100).toFixed(2));
+  card.style.width = `${Math.min(1000, Math.max(280, Number(s.widthPx) || 540))}px`;
+  card.style.color = s.textColor || '#ffffff';
+
+  const accent = s.accentColor || '#ffd60a';
+  const isShowAllMulti = goal.mode === 'multi' && s.multiDisplayMode === 'show_all' && Array.isArray(goal.milestones) && goal.milestones.length > 0;
+
+  if (isShowAllMulti) {
+    singleWrap.hidden = true;
+    multiStack.hidden = false;
+    const headerAmt = s.hideAmount ? '' : `<span>${esc(fmtAmt(pr.collectedAmount, cur, showCode))}</span>`;
+    const rows = goal.milestones.map((m) => {
+      const doneCls = m.reached ? ' is-done' : '';
+      const pctTxt = s.showPercentage ? ` · ${m.progressPct}%` : '';
+      const amtTxt = s.hideAmount ? '' : `${fmtAmt(m.amount, cur, showCode)}${pctTxt}`;
+      const barHtml = s.hideProgressBar ? '' : `<div class="goal-track" style="height:7px;"><div class="goal-fill" style="width:${m.progressPct}%;background:${m.reached ? '#30d158' : esc(accent)};"></div></div>`;
+      return `<div class="goal-multi-item${doneCls}">
+        <div class="goal-multi-row"><strong>${m.reached ? '✓ ' : ''}${esc(m.label)}</strong><span>${esc(amtTxt)}</span></div>
+        ${barHtml}
+      </div>`;
+    }).join('');
+    multiStack.innerHTML = `<div class="goal-head" style="margin-bottom:2px;"><span class="goal-title">${esc(goal.title)}</span><div class="goal-nums">${headerAmt}</div></div>${rows}`;
+    return;
+  }
+
+  singleWrap.hidden = false;
+  multiStack.hidden = true;
+  const titleText = goal.mode === 'multi' && pr.activeMilestone
+    ? `${goal.title}: ${pr.activeMilestone.label}`
+    : goal.title;
+  goalTitle.textContent = titleText;
+
+  goalAmt.hidden = Boolean(s.hideAmount);
+  if (!s.hideAmount) {
+    const colStr = fmtAmt(pr.collectedAmount, cur, showCode);
+    goalAmt.innerHTML = pr.activeTarget > 0
+      ? `<span style="color:${esc(accent)}">${esc(colStr)}</span> <span style="opacity:0.75">/</span> <span>${esc(fmtAmt(pr.activeTarget, cur, showCode))}</span>`
+      : `<span style="color:${esc(accent)}">${esc(colStr)}</span>`;
+  }
+
+  goalPct.hidden = !(s.showPercentage && pr.activeTarget > 0);
+  goalPct.textContent = `${pr.pct}%`;
+
+  if (s.showPayoutEquivalent && goal.payoutCurrency && pr.payoutCollected !== null) {
+    const pCol = fmtAmt(pr.payoutCollected, goal.payoutCurrency, showCode);
+    goalPayout.textContent = pr.payoutActiveTarget
+      ? `≈ ${pCol} / ${fmtAmt(pr.payoutActiveTarget, goal.payoutCurrency, showCode)}`
+      : `≈ ${pCol}`;
+    goalPayout.hidden = false;
+  } else {
+    goalPayout.hidden = true;
+  }
+
+  goalTrack.hidden = Boolean(s.hideProgressBar);
+  goalFill.style.width = `${pr.pct}%`;
+  goalFill.style.background = pr.allReached ? '#30d158' : accent;
+}
+
+function pickGoal(list) {
+  if (!Array.isArray(list) || list.length === 0) return;
+  const found = requestedId ? list.find((g) => g.goalId === requestedId) : null;
+  goal = found || list[0];
+  render();
+}
+
+async function fetchGoals() {
+  try {
+    const res = await fetch(`/api/goals${scopeSuffix}`, { headers: { accept: 'application/json' }, cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.goals) pickGoal(data.goals);
+    }
+  } catch { /* ignore transient offline */ }
+}
+
+render();
+
+const streamQs = new URLSearchParams(scopeQs);
+streamQs.set('role', 'obs');
+streamQs.set('widget', 'goal');
+const es = new EventSource(`/api/stream?${streamQs.toString()}`);
+es.addEventListener('hello', (ev) => {
+  try {
+    const info = JSON.parse(ev.data);
+    if (knownAppVersion && info.appVersion && info.appVersion !== knownAppVersion) {
+      window.location.reload();
+      return;
+    }
+    if (info.appVersion) knownAppVersion = info.appVersion;
+  } catch { /* ignore */ }
+});
+es.addEventListener('goals', (ev) => {
+  try {
+    const data = JSON.parse(ev.data);
+    if (data?.goals) pickGoal(data.goals);
+  } catch { /* ignore */ }
+});
+es.onopen = () => fetchGoals();
+</script>
+</body>
+</html>

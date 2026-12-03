@@ -177,7 +177,7 @@
         <p class="ob-sub" style="margin-bottom:10px;" data-i18n="ob.setup.sub">Streamlabs is ready. Configure any extra platforms now, or adjust them anytime in Integrations.</p>
         <div id="obSetupCards" class="ob-setup-list"></div>
         <div id="obObsIllustration" style="margin-top:10px;"></div>
-        <p class="helper-text" style="margin-top:6px;" data-i18n="ob.setup.obsNote">Your private local OBS Browser Source URL will be ready immediately inside Home &amp; OBS tabs.</p>
+        <p class="helper-text" style="margin-top:6px;" data-i18n="ob.setup.obsNote">Your private OBS Overlays (Timer, Goals, Milestones) &amp; OBS Control Dock are ready immediately inside the OBS Studio tab.</p>
       </div>
     </div>
 
@@ -191,25 +191,21 @@
   </section>
 </main>
 
-<!-- Main 7-Tab Workspace (Unified Single Titlebar + Toolbar in Desktop mode!) -->
+<!-- Main Studio Workspace (Unified 52px Apple Toolbar + Translucent macOS Left Sidebar) -->
 <div id="appRoot" hidden>
   <header id="appTopbar" class="topbar" data-tauri-drag-region>
     <div class="topbar-inner" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
+        <button id="sidebarToggleBtn" type="button" class="tb-btn" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/>
+          </svg>
+        </button>
         <span id="brandMark" class="brand-mark" aria-hidden="true"></span>
         <span class="brand-name" data-i18n="app.name">Stream Timer</span>
       </div>
 
-      <nav id="mainNav" class="nav-segment" role="tablist" aria-label="Control panel systems">
-        <span id="navThumb" class="nav-thumb" aria-hidden="true"></span>
-        <button type="button" id="nav-home" class="nav-btn active" role="tab" aria-selected="true" data-view="home" data-i18n="nav.home">Home</button>
-        <button type="button" id="nav-timer" class="nav-btn" role="tab" aria-selected="false" data-view="timer" data-i18n="nav.timer">Timer</button>
-        <button type="button" id="nav-donations" class="nav-btn" role="tab" aria-selected="false" data-view="donations" data-i18n="nav.donations">Donations</button>
-        <button type="button" id="nav-finance" class="nav-btn" role="tab" aria-selected="false" data-view="finance" data-i18n="nav.finance">Finance</button>
-        <button type="button" id="nav-overlay" class="nav-btn" role="tab" aria-selected="false" data-view="overlay" data-i18n="nav.overlay">OBS</button>
-        <button type="button" id="nav-integrations" class="nav-btn" role="tab" aria-selected="false" data-view="integrations" data-i18n="nav.integrations">Integrations</button>
-        <button type="button" id="nav-settings" class="nav-btn" role="tab" aria-selected="false" data-view="settings" data-i18n="nav.settings">Settings</button>
-      </nav>
+      <div class="topbar-center-slot" data-tauri-drag-region></div>
 
       <div class="header-right">
         <span id="connPill" class="conn-dot-pill" data-state="live">
@@ -292,7 +288,62 @@
     </div>
   </header>
 
-  <main class="workspace">
+  <div class="app-shell">
+    <aside id="appSidebar" class="app-sidebar" aria-label="Workspace navigation">
+      <nav id="mainNav" class="sidebar-nav" role="tablist" aria-label="Control panel systems">
+        <div class="sidebar-group">
+          <button type="button" id="nav-home" class="nav-btn active" role="tab" aria-selected="true" data-view="home" title="Home">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.2L9 2.7l6.5 5.5"/><path d="M4.2 7.2V15h9.6V7.2"/></svg>
+            <span class="nav-label" data-i18n="nav.home">Home</span>
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <span class="sidebar-kicker">Stream Tools</span>
+          <button type="button" id="nav-timer" class="nav-btn" role="tab" aria-selected="false" data-view="timer" title="Timer">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="10" r="6"/><path d="M9 6.8V10l2.2 1.3"/><path d="M7 2.2h4"/></svg>
+            <span class="nav-label" data-i18n="nav.timer">Timer</span>
+          </button>
+          <button type="button" id="nav-goals" class="nav-btn" role="tab" aria-selected="false" data-view="goals" title="Goals &amp; Milestones">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><circle cx="9" cy="9" r="3.4"/><circle cx="9" cy="9" r="1" fill="currentColor"/></svg>
+            <span class="nav-label" data-i18n="nav.goals">Goals &amp; Milestones</span>
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <span class="sidebar-kicker">Revenue</span>
+          <button type="button" id="nav-donations" class="nav-btn" role="tab" aria-selected="false" data-view="donations" title="Donations">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15s-5.8-3.6-5.8-7.5A3.3 3.3 0 0 1 9 5.3a3.3 3.3 0 0 1 5.8 2.2C14.8 11.4 9 15 9 15z"/></svg>
+            <span class="nav-label" data-i18n="nav.donations">Donations</span>
+          </button>
+          <button type="button" id="nav-finance" class="nav-btn" role="tab" aria-selected="false" data-view="finance" title="Finance">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13.5h12"/><path d="M5 11V8"/><path d="M9 11V4.5"/><path d="M13 11V6.5"/></svg>
+            <span class="nav-label" data-i18n="nav.finance">Finance</span>
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <span class="sidebar-kicker">Broadcast</span>
+          <button type="button" id="nav-overlay" class="nav-btn" role="tab" aria-selected="false" data-view="overlay" title="OBS Studio">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3.5" width="13.6" height="9.2" rx="2"/><path d="M6.5 15.2h5"/></svg>
+            <span class="nav-label" data-i18n="nav.overlay">OBS Studio</span>
+          </button>
+          <button type="button" id="nav-integrations" class="nav-btn" role="tab" aria-selected="false" data-view="integrations" title="Integrations">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.2 10.8l3.6-3.6"/><path d="M8.5 5.3l1.6-1.6a2.8 2.8 0 0 1 4 4l-1.6 1.6"/><path d="M9.5 12.7l-1.6 1.6a2.8 2.8 0 1 1-4-4l1.6-1.6"/></svg>
+            <span class="nav-label" data-i18n="nav.integrations">Integrations</span>
+          </button>
+        </div>
+
+        <div class="sidebar-group sidebar-footer">
+          <button type="button" id="nav-settings" class="nav-btn" role="tab" aria-selected="false" data-view="settings" title="Settings">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="2.5"/><path d="M9 2.5v1.6M9 13.9v1.6M2.5 9h1.6M13.9 9h1.6M4.4 4.4l1.1 1.1M12.5 12.5l1.1 1.1M13.6 4.4l-1.1 1.1M5.5 12.5l-1.1 1.1"/></svg>
+            <span class="nav-label" data-i18n="nav.settings">Settings</span>
+          </button>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="workspace">
     <p id="toast" class="toast-message" aria-live="polite"></p>
 
     <!-- ═══════════════ VIEW 1: HOME (Pre-Flight & Live Glance Cockpit) ═══════════════ -->
@@ -352,6 +403,13 @@
               <div id="homePrevPayout" class="amt-sub" hidden></div>
             </div>
           </div>
+          <button id="homeGoalPulse" type="button" class="home-goal-pulse" data-goto="goals" hidden>
+            <div class="home-goal-pulse-head">
+              <strong id="homeGoalTitle">Donation Goal</strong>
+              <span id="homeGoalNums" style="font-family:var(--font-mono);">0 / 0</span>
+            </div>
+            <div class="home-goal-track"><div id="homeGoalFill" class="home-goal-fill" style="width:0%;"></div></div>
+          </button>
         </section>
 
         <section class="card" aria-labelledby="homeQaTitle">
@@ -533,6 +591,176 @@
             <div class="btn-row">
               <button type="button" class="btn btn-link btn-sm" data-open-yt-catalog>Manage YouTube Membership tiers &amp; prices →</button>
               <button type="button" class="btn btn-link btn-sm" data-open-tw-catalog>Manage Twitch tier prices →</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ═══════════════ VIEW 2B: GOALS & MILESTONES (DONOGOALS) ═══════════════ -->
+    <section class="view" id="view-goals" role="tabpanel" aria-labelledby="nav-goals">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">Goals &amp; Milestones</h1>
+          <p class="view-sub">Live donation progress bars, multi-target ladders, and custom milestone challenges for OBS.</p>
+        </div>
+        <div class="btn-row">
+          <select id="goalSelect" class="scope-pill-select" aria-label="Select goal"></select>
+          <button id="goalNewBtn" type="button" class="btn btn-pill btn-sm">+ New Goal</button>
+          <button id="goalDeleteBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Delete</button>
+          <div class="segmented" role="tablist" aria-label="Goal sections">
+            <button type="button" class="seg-btn active" data-goal-tab="progress">Goal &amp; Progress</button>
+            <button type="button" class="seg-btn" data-goal-tab="milestones">Custom Milestones</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Goal Bar Preview Card (Always visible at top for instant WYSIWYG feedback!) -->
+      <section class="card" style="margin-bottom:14px;">
+        <div class="card-head" style="margin-bottom:10px;">
+          <div class="btn-row">
+            <h2 class="card-title">Live Goal Preview</h2>
+            <span id="goalAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <div class="btn-row">
+            <button id="goalCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy Goal OBS URL</button>
+            <button id="goalOpenObsBtn" type="button" class="btn btn-link btn-sm">Customize in OBS Studio →</button>
+          </div>
+        </div>
+        <div id="goalLivePreviewStage" class="goal-preview-stage">
+          <div id="goalLivePreviewBox"></div>
+        </div>
+      </section>
+
+      <!-- Sub-tab 1: Goal & Progress (matches Tako/Saweria clarity + Apple craft) -->
+      <div id="goalPanelProgress" class="grid-2">
+        <div class="stack">
+          <section class="card">
+            <div class="card-head">
+              <h2 class="card-title">General Settings</h2>
+              <span id="goalModeBadge" class="pill">Single Target</span>
+            </div>
+            <div class="stack-sm">
+              <label class="field">Title
+                <input id="goalTitleIn" type="text" maxlength="80" placeholder="e.g. Billing hari ini">
+              </label>
+              <label class="toggle-row">
+                <span>Multi-Target Mode</span>
+                <input id="goalMultiChk" type="checkbox">
+              </label>
+              <p class="helper-text">Enable multi-target mode to line up several milestone targets at once. When one target is reached, progress automatically continues to the next target.</p>
+              <label id="goalMultiDispWrap" class="field" hidden>Multi-Target Display
+                <select id="goalMultiDispSel">
+                  <option value="active_only">Active Target Only (auto-advances to next milestone)</option>
+                  <option value="show_all">Show All Targets at Once</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><h2 class="card-title">Customization &amp; Behavior</h2></div>
+            <div class="stack-sm">
+              <label class="toggle-row"><span>Hide Progress Bar</span><input id="goalHideBarChk" type="checkbox"></label>
+              <label class="toggle-row"><span>Hide Amount</span><input id="goalHideAmtChk" type="checkbox"></label>
+              <label class="toggle-row"><span>Show Percentage</span><input id="goalShowPctChk" type="checkbox"></label>
+              <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input id="goalShowCodeChk" type="checkbox" checked></label>
+              <label id="goalShowPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Currency Equivalent</span><input id="goalShowPayoutChk" type="checkbox"></label>
+            </div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="card">
+            <div class="card-head">
+              <h2 class="card-title">Amount Collected</h2>
+              <button id="goalResetAmtBtn" type="button" class="btn btn-link btn-sm" style="color:var(--danger);">Reset to 0</button>
+            </div>
+            <div class="stack-sm">
+              <label class="toggle-row">
+                <span>Auto-increment with every incoming gift</span>
+                <input id="goalAutoTrackChk" type="checkbox" checked>
+              </label>
+              <div class="btn-row" style="align-items:end;width:100%;">
+                <label class="field" style="flex:1;"><span id="goalCollectedLbl">Amount Collected</span>
+                  <input id="goalCollectedIn" type="number" min="0" step="any" value="0">
+                </label>
+                <button id="goalSaveAmtBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Amount</button>
+              </div>
+              <hr class="hairline">
+              <p class="section-kicker">Set Amount Based on Donations</p>
+              <p class="helper-text">Calculate total donations received since a date &amp; time, then set it as the amount collected.</p>
+              <div class="btn-row">
+                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="active_session">Active Cycle</button>
+                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="today">Today 00:00</button>
+                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="month">This Month</button>
+                <button type="button" class="btn btn-pill btn-sm" data-goal-preset="all">All Time</button>
+              </div>
+              <div class="row-2">
+                <label class="field">From Date<input id="goalFromDate" type="date"></label>
+                <label class="field">Hours<input id="goalFromTime" type="time" value="00:00"></label>
+              </div>
+              <button id="goalCalcSetBtn" type="button" class="btn btn-dark btn-pill btn-full">Calculate &amp; Set</button>
+            </div>
+          </section>
+
+          <section id="goalSingleTargetCard" class="card">
+            <div class="card-head"><h2 class="card-title">Target</h2></div>
+            <div class="stack-sm">
+              <div class="btn-row" style="align-items:end;width:100%;">
+                <label class="field" style="flex:1;"><span id="goalTargetLbl">Target Amount</span>
+                  <input id="goalTargetIn" type="number" min="0" step="any" value="250000">
+                </label>
+                <button id="goalSaveTargetBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Target</button>
+              </div>
+              <p class="helper-text">Enter 0 to remove the milestone target and run as an open counter.</p>
+            </div>
+          </section>
+
+          <section id="goalMultiSummaryCard" class="card" hidden>
+            <div class="card-head">
+              <h2 class="card-title">Active Milestone Ladder</h2>
+              <button id="goalJumpMsBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
+            </div>
+            <div id="goalMultiSummaryList" class="stack-sm"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Sub-tab 2: Custom Milestones (Donogoals Challenge List) -->
+      <div id="goalPanelMilestones" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Custom Milestone Challenges</h2>
+              <p class="helper-text" style="margin:2px 0 0;">Set target amounts and custom rewards. Milestones unlock automatically as donations arrive.</p>
+            </div>
+            <span id="goalMsCountPill" class="pill pill-accent">0 / 0</span>
+          </div>
+          <div id="goalMsSingleNotice" class="yt-alert-banner" style="margin-bottom:10px;padding:10px 12px;" hidden>
+            <div>
+              <strong>Single-Target Mode is currently active on the Goal Bar</strong>
+              <span>Your Milestone Board OBS overlay still shows these challenges, or enable Multi-Target Mode so the Goal Bar auto-advances through them too.</span>
+            </div>
+            <button id="goalEnableMultiBtn" type="button" class="btn btn-primary btn-pill btn-sm">Enable Multi-Target</button>
+          </div>
+          <div id="goalMsList" class="stack-sm"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2 class="card-title">Add Milestone</h2></div>
+          <div class="stack-sm">
+            <label class="field"><span id="goalNewMsAmtLbl">Target Amount</span>
+              <input id="goalNewMsAmt" type="number" min="0.01" step="any" placeholder="e.g. 500000">
+            </label>
+            <label class="field">Challenge / Reward Title
+              <input id="goalNewMsLabel" type="text" maxlength="80" placeholder="e.g. Nyanyi 1 Lagu Request">
+            </label>
+            <button id="goalAddMsBtn" type="button" class="btn btn-dark btn-pill btn-full">+ Add Milestone</button>
+            <hr class="hairline">
+            <div class="btn-row" style="justify-content:space-between;">
+              <span class="helper-text">Want this list on stream?</span>
+              <button id="goalOpenMsObsBtn" type="button" class="btn btn-link btn-sm">Open Milestone Board OBS Layer →</button>
             </div>
           </div>
         </section>
@@ -808,21 +1036,31 @@
       </div>
     </section>
 
-    <!-- ═══════════════ VIEW 5: OBS OVERLAY ═══════════════ -->
+    <!-- ═══════════════ VIEW 5: OBS STUDIO HUB (Modular Overlays + Custom Browser Dock) ═══════════════ -->
     <section class="view" id="view-overlay" role="tabpanel" aria-labelledby="nav-overlay">
       <div class="view-head">
         <div>
-          <h1 class="view-title" data-i18n="obs.title">OBS Overlay</h1>
-          <p class="view-sub" data-i18n="obs.sub">Customize your live broadcast overlay and copy the private Browser Source URL.</p>
+          <h1 class="view-title" data-i18n="nav.overlay">OBS Studio</h1>
+          <p class="view-sub">Modular zero-flash Browser Sources for Timer, Donation Goal, Milestone Board, and native OBS Control Dock.</p>
         </div>
-        <div class="btn-row">
-          <span id="ovSaveStatus" class="pill pill-ok" hidden>Saved ✓</span>
-          <button id="ovSaveBtn" type="button" class="btn btn-primary btn-pill" data-i18n="obs.save">Save Overlay Style</button>
+        <div class="segmented" role="tablist" aria-label="OBS Studio widgets">
+          <button type="button" class="seg-btn active" data-obs-tab="timer">Timer Overlay <span id="obsDotTimer" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="goal">Donation Goal <span id="obsDotGoal" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="milestones">Milestone Board <span id="obsDotMilestones" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="dock">OBS Control Dock <span id="obsDotDock" class="obs-live-dot" hidden></span></button>
         </div>
       </div>
-      <div class="grid-2">
+
+      <!-- OBS Panel 1: Timer Overlay -->
+      <div id="obsPanelTimer" class="grid-2">
         <section class="card">
-          <div class="card-head"><h2 class="card-title" data-i18n="obs.preview">Live Preview</h2><span id="obsConnBadge" class="pill">0 sources</span></div>
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="obs.preview">Live Preview</h2>
+            <div class="btn-row">
+              <span id="ovSaveStatus" class="pill pill-ok" hidden>Saved ✓</span>
+              <span id="obsConnBadge" class="pill">0 sources</span>
+            </div>
+          </div>
           <div id="obsStage" class="obs-stage" data-bg="dark">
             <div id="obsPreviewCard" class="obs-card-preview">
               <div id="obsPrevRush" class="pill pill-warn" style="margin-bottom:4px;" hidden>BILLING RUSH LV.1</div>
@@ -831,12 +1069,22 @@
               <div id="obsPrevTot" style="font-size:11px;opacity:0.75;margin-top:4px;">TOTAL ADDED · 0h 0m</div>
             </div>
           </div>
-          <p class="section-kicker" data-i18n="obs.urlTitle">Browser Source URL</p>
+          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
+            <p class="section-kicker" style="margin:0;" data-i18n="obs.urlTitle">Browser Source URL</p>
+            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>420 × 180 px</strong></span>
+          </div>
           <div id="obsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row">
+          <div class="btn-row" style="margin-bottom:12px;">
             <button id="obsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.copy">Copy</button>
             <button id="obsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
             <button id="obsRushBtn" type="button" class="btn btn-pill btn-sm">Toggle Rush</button>
+            <button id="ovSaveBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.save">Save Overlay Style</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>How to add in OBS Studio:</strong>
+            <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong>.</div>
+            <div>2. Paste the URL above and set Width <code>420</code>, Height <code>180</code> (or full canvas <code>1920 × 1080</code>).</div>
+            <div>3. Click <strong>OK</strong>. Transparency, position, and live style updates sync automatically.</div>
           </div>
         </section>
         <section class="card">
@@ -858,6 +1106,174 @@
               <label class="toggle-row"><span>Show Total Added</span><input id="ovShowTotal" type="checkbox" checked></label>
               <label class="toggle-row"><span>Credit Popup (+Time)</span><input id="ovPopup" type="checkbox" checked></label>
             </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- OBS Panel 2: Donation Goal Bar Overlay -->
+      <div id="obsPanelGoal" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Donation Goal Bar Preview</h2>
+            <div class="btn-row">
+              <select id="obsGoalSelect" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Goal for Bar Overlay"></select>
+              <button type="button" class="btn btn-link btn-sm" data-goto="goals">Edit Goal →</button>
+            </div>
+          </div>
+          <div id="obsGoalStage" class="obs-stage" data-bg="transparent">
+            <div id="obsGoalPreview" style="width:100%;max-width:460px;"></div>
+          </div>
+          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
+            <p class="section-kicker" style="margin:0;">Browser Source URL (Goal Bar)</p>
+            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>600 × 120 px</strong></span>
+          </div>
+          <div id="obsGoalUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button id="obsGoalCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Goal URL</button>
+            <button id="obsGoalRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>How to add in OBS Studio:</strong>
+            <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong> → name it <em>Donation Goal</em>.</div>
+            <div>2. Paste the URL above and set Width <code>600</code>, Height <code>120</code>.</div>
+            <div>3. Click <strong>OK</strong>. Progress animates live with zero flash on refresh.</div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Goal Bar Styling</h2>
+            <span class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <div class="stack-sm">
+            <div class="row-2">
+              <label class="field">Background
+                <select id="ogBg"><option value="transparent">Transparent</option><option value="dark">Dark</option><option value="chroma">Chroma Green</option></select>
+              </label>
+              <label class="field">Position
+                <select id="ogPos"><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="center">Center</option></select>
+              </label>
+            </div>
+            <label class="field">Style Preset
+              <select id="ogTheme">
+                <option value="indigo">Royal Indigo (Vibrant Goal Bar)</option>
+                <option value="midnight">Midnight Glass (Apple Dark)</option>
+                <option value="emerald">Emerald Glow</option>
+                <option value="crimson">Crimson Pulse</option>
+                <option value="frameless">Minimal Frameless (0% Card Box)</option>
+              </select>
+            </label>
+            <div class="row-2">
+              <label class="field">Card Color<input id="ogCardBg" type="color" value="#3728d6" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Progress Accent<input id="ogAccent" type="color" value="#ffd60a" style="height:37px;padding:3px;cursor:pointer;"></label>
+            </div>
+            <div class="row-2">
+              <label class="field">Card Opacity (%)<input id="ogOpacity" type="number" min="0" max="100" value="95"></label>
+              <label class="field">Bar Width (px)<input id="ogWidth" type="number" min="280" max="1000" value="540"></label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- OBS Panel 3: Milestone Board Overlay -->
+      <div id="obsPanelMilestones" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Milestone Board Preview</h2>
+            <div class="btn-row">
+              <select id="obsMsSelect" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Goal for Milestone Board"></select>
+              <button id="obsMsEditBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
+            </div>
+          </div>
+          <div id="obsMsStage" class="obs-stage" style="height:auto;min-height:210px;" data-bg="transparent">
+            <div id="obsMsPreview" style="width:100%;max-width:340px;"></div>
+          </div>
+          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
+            <p class="section-kicker" style="margin:0;">Browser Source URL (Milestone Board)</p>
+            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>380 × 440 px</strong></span>
+          </div>
+          <div id="obsMsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button id="obsMsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Milestone URL</button>
+            <button id="obsMsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>How to add in OBS Studio:</strong>
+            <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong> → name it <em>Milestones</em>.</div>
+            <div>2. Paste the URL above and set Width <code>380</code>, Height <code>440</code>.</div>
+            <div>3. Click <strong>OK</strong>. Checkmarks unlock live whenever donations hit each target.</div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Board Layout &amp; Styling</h2>
+            <span class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <div class="stack-sm">
+            <div class="row-2">
+              <label class="field">Layout
+                <select id="omLayout"><option value="vertical">Vertical Checklist</option><option value="compact">Compact Pill Strip</option></select>
+              </label>
+              <label class="field">Max Shown
+                <input id="omMax" type="number" min="2" max="12" value="5">
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">Background
+                <select id="omBg"><option value="transparent">Transparent</option><option value="dark">Dark</option><option value="chroma">Chroma Green</option></select>
+              </label>
+              <label class="field">Position
+                <select id="omPos"><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="center">Center</option></select>
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">Card Color<input id="omCardBg" type="color" value="#16161a" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Accent Color<input id="omAccent" type="color" value="#2997ff" style="height:37px;padding:3px;cursor:pointer;"></label>
+            </div>
+            <div class="row-2">
+              <label class="field">Card Opacity (%)<input id="omOpacity" type="number" min="0" max="100" value="92"></label>
+              <label class="field">Board Width (px)<input id="omWidth" type="number" min="260" max="760" value="340"></label>
+            </div>
+            <div class="row-2">
+              <label class="toggle-row"><span>Show Live Total</span><input id="omShowTotal" type="checkbox" checked></label>
+              <label class="toggle-row"><span>Show Completed</span><input id="omShowDone" type="checkbox" checked></label>
+            </div>
+            <div class="row-2">
+              <label class="toggle-row"><span>Show Progress Bar</span><input id="omShowBar" type="checkbox" checked></label>
+              <label class="toggle-row"><span>Show Target Amounts</span><input id="omShowAmt" type="checkbox" checked></label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- OBS Panel 4: Native OBS Custom Browser Dock -->
+      <div id="obsPanelDock" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">OBS Control Dock (No Plugin Required)</h2>
+            <span id="obsDockConnBadge" class="pill">Ready</span>
+          </div>
+          <div id="obsDockIllustration" style="margin-bottom:10px;"></div>
+          <p class="section-kicker">OBS Custom Browser Dock URL</p>
+          <div id="obsDockUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button id="obsDockCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy OBS Dock URL</button>
+            <button id="obsDockRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>Install in OBS Studio (10 seconds, zero DLL):</strong>
+            <div>1. In OBS Studio top menu, click <strong>Docks</strong> → <strong>Custom Browser Docks…</strong></div>
+            <div>2. Type <code>Stream Timer</code> under <strong>Dock Name</strong> and paste the URL above under <strong>URL</strong>.</div>
+            <div>3. Click <strong>Apply</strong>, then snap the dock panel anywhere inside OBS.</div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2 class="card-title">What You Control Inside OBS</h2></div>
+          <div class="stack-sm">
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Live Timer Controls</span><span class="check-right">Pause, Resume, +1m, +5m, -1m, Rush</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Goals &amp; Milestones Live Deck</span><span class="check-right">Progress bar, unlocks &amp; quick +Add</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Real-Time Gift Ticker</span><span class="check-right">Latest incoming donations across all platforms</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Zero Crash &amp; Auto-Updated</span><span class="check-right">Runs locally via OBS native docks, zero C++ DLL risk</span></div>
+            <p class="helper-text" style="margin-top:6px;">Tip: Because this uses OBS Studio's built-in Custom Browser Dock, it works on every OBS update without Admin privileges and stays synced when future tools like Song Request are added.</p>
           </div>
         </section>
       </div>
@@ -1123,6 +1539,7 @@
       </div>
     </section>
   </main>
+  </div>
 </div>
 
 <!-- ═══════════════ APPLE MODAL DIALOGS ═══════════════ -->

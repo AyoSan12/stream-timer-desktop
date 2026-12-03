@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { buildDefaultRulesForCurrency, normalizeRulesConfig } from './domain.js';
 import { buildDefaultFinanceConfig } from './finance.js';
+import { buildDefaultGoal } from './goals.js';
 import { BASELINE_RATES_PER_USD } from './fx.js';
 import { nowMs } from './clock.js';
 
@@ -120,6 +121,21 @@ CREATE TABLE IF NOT EXISTS finance_config (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   config_json   TEXT    NOT NULL,
   updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stream_goal (
+  goal_id          TEXT    PRIMARY KEY,
+  title            TEXT    NOT NULL,
+  mode             TEXT    NOT NULL CHECK (mode IN ('single', 'multi')),
+  collected_amount REAL    NOT NULL DEFAULT 0,
+  target_amount    REAL    NOT NULL DEFAULT 0,
+  auto_track       INTEGER NOT NULL DEFAULT 1,
+  since_ms         INTEGER NOT NULL DEFAULT 0,
+  milestones_json  TEXT    NOT NULL DEFAULT '[]',
+  bar_style_json   TEXT    NOT NULL DEFAULT '{}',
+  board_style_json TEXT    NOT NULL DEFAULT '{}',
+  sort_order       INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms    INTEGER NOT NULL
 );
 `;
 
@@ -254,6 +270,30 @@ export function createProfileStore(dataDir = defaultDataDir()) {
     db.prepare(
       `INSERT OR IGNORE INTO finance_config (id, config_json, updated_at_ms) VALUES (1, ?, ?)`,
     ).run(JSON.stringify(defFin), now);
+
+    const existingGoalCount = db.prepare('SELECT COUNT(*) AS cnt FROM stream_goal').get();
+    if (!existingGoalCount || Number(existingGoalCount.cnt) === 0) {
+      const defGoal = buildDefaultGoal(baseCurrency, fxCache.ratesPerUsd);
+      db.prepare(
+        `INSERT OR IGNORE INTO stream_goal (
+          goal_id, title, mode, collected_amount, target_amount, auto_track, since_ms,
+          milestones_json, bar_style_json, board_style_json, sort_order, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        defGoal.goalId,
+        defGoal.title,
+        defGoal.mode,
+        defGoal.collectedAmount,
+        defGoal.targetAmount,
+        defGoal.autoTrack ? 1 : 0,
+        defGoal.sinceMs,
+        JSON.stringify(defGoal.milestones),
+        JSON.stringify(defGoal.barStyle),
+        JSON.stringify(defGoal.boardStyle),
+        defGoal.sortOrder,
+        now,
+      );
+    }
   }
 
   function openProfileDb(profileId) {
@@ -538,6 +578,7 @@ export function createProfileStore(dataDir = defaultDataDir()) {
         timer_overlay_config: db.prepare('SELECT * FROM timer_overlay_config').all(),
         finance_session: db.prepare('SELECT * FROM finance_session').all(),
         finance_config: db.prepare('SELECT * FROM finance_config').all(),
+        stream_goal: db.prepare('SELECT * FROM stream_goal ORDER BY sort_order ASC, updated_at_ms ASC').all(),
       },
     };
   }
@@ -599,6 +640,23 @@ export function createProfileStore(dataDir = defaultDataDir()) {
       if (Array.isArray(t.finance_config) && t.finance_config[0]) {
         db.prepare('UPDATE finance_config SET config_json=?, updated_at_ms=? WHERE id=1')
           .run(t.finance_config[0].config_json, t.finance_config[0].updated_at_ms ?? nowMs());
+      }
+      if (Array.isArray(t.stream_goal) && t.stream_goal.length > 0) {
+        db.prepare('DELETE FROM stream_goal').run();
+        const s = db.prepare(
+          `INSERT INTO stream_goal (
+            goal_id, title, mode, collected_amount, target_amount, auto_track, since_ms,
+            milestones_json, bar_style_json, board_style_json, sort_order, updated_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const r of t.stream_goal) {
+          s.run(
+            r.goal_id, r.title, r.mode || 'single', Number(r.collected_amount) || 0,
+            Number(r.target_amount) || 0, r.auto_track ? 1 : 0, Number(r.since_ms) || 0,
+            r.milestones_json || '[]', r.bar_style_json || '{}', r.board_style_json || '{}',
+            Number(r.sort_order) || 0, r.updated_at_ms ?? nowMs(),
+          );
+        }
       }
       db.exec('COMMIT');
     } catch (err) {

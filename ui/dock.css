@@ -1,0 +1,208 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+:root {
+  --bg: #111114;
+  --card: #1b1b1f;
+  --surface: #25252b;
+  --border: rgba(255, 255, 255, 0.1);
+  --fg: #f5f5f7;
+  --muted: #8e8e93;
+  --accent: #0a84ff;
+  --success: #30d158;
+  --warn: #ff9f0a;
+  --danger: #ff453a;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.dock-root {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 4px;
+}
+
+.dock-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.dock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.dock-dot.is-off { background: var(--warn); }
+
+.dock-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dock-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dock-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dock-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 132, 255, 0.16);
+  color: var(--accent);
+}
+
+.dock-pill.is-rush {
+  background: rgba(255, 159, 10, 0.18);
+  color: var(--warn);
+}
+
+.dock-clock {
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+.dock-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.dock-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 120ms ease, transform 100ms ease;
+}
+
+.dock-btn:hover { background: #303038; }
+.dock-btn:active { transform: scale(0.97); }
+.dock-btn.is-primary { background: var(--accent); border-color: var(--accent); color: #fff; grid-column: span 2; }
+.dock-btn.is-rush { background: rgba(255, 159, 10, 0.2); border-color: rgba(255, 159, 10, 0.45); color: var(--warn); }
+
+.dock-select, .dock-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.dock-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.dock-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 360ms ease;
+}
+
+.dock-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.dock-mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-ms-list, .dock-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dock-feed-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+.dock-ms-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dock-ms-item.is-done { color: var(--success); }
+
+.dock-quick-add {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}

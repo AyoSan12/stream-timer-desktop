@@ -21,8 +21,10 @@ import {
   startNewFinanceSession, updateFinanceSessionMeta,
   recalculateFinanceSnapshots, readFinanceReport,
   readUnmatchedYoutubeLevels, resolveUnmatchedYoutubeLevel,
+  readGoals, readGoalById, createGoal, updateGoal, deleteGoal, calculateGoalFromDonations,
 } from './mutation.js';
 import { validateCommand, resolveTransactionCredit, buildDefaultRulesForCurrency } from './domain.js';
+import { formatGoalAmount } from './goals.js';
 import {
   exportFinanceCsv, exportFinanceJson, exportFinanceMarkdown,
   exportFinanceHtmlReport, exportFinanceXlsx, buildDefaultFinanceConfig,
@@ -127,14 +129,39 @@ function activeCtx() {
   return { profile, db, fx };
 }
 
-function broadcastOverlayTotals() {
-  const ctx = activeCtx();
+function broadcastOverlayTotals(targetCtx = null) {
+  const ctx = targetCtx || activeCtx();
   if (!ctx) return null;
   const cfg = readOverlayConfig(ctx.db);
   const hist = readDonationHistory(ctx.db, { limit: 1 });
   const payload = { ...cfg, totalCreditMs: hist.stats.totalCreditMs, baseCurrency: ctx.profile.baseCurrency };
-  broadcastEvent('overlay', payload);
+  broadcastEvent('overlay', payload, { profileId: ctx.profile.id });
   return payload;
+}
+
+function broadcastGoals(targetCtx = null) {
+  const ctx = targetCtx || activeCtx();
+  if (!ctx) return null;
+  const goals = readGoals(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd, {
+    payoutCurrency: ctx.profile.payoutCurrency || null,
+  });
+  const payload = {
+    goals,
+    baseCurrency: ctx.profile.baseCurrency,
+    payoutCurrency: ctx.profile.payoutCurrency || null,
+  };
+  broadcastEvent('goals', payload, { profileId: ctx.profile.id });
+  return payload;
+}
+
+function resolveScopedCtx(url, fallbackCtx) {
+  if (!url.searchParams.get('profile')) return { ctx: fallbackCtx, invalidToken: false };
+  const prof = resolveObsProfile(url);
+  if (!prof) return { ctx: null, invalidToken: true };
+  return {
+    ctx: { profile: prof, db: store.openProfileDb(prof.id), fx: store.getFxState() },
+    invalidToken: false,
+  };
 }
 
 function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, payload }) {
@@ -153,8 +180,9 @@ function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, pay
   }, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
 
   if (result.status === 200) {
-    if (result.changed) broadcast(result.body);
-    broadcastOverlayTotals();
+    if (result.changed) broadcast(result.body, { profileId: ctx.profile.id });
+    broadcastOverlayTotals(ctx);
+    if (!result.replay) broadcastGoals(ctx);
     broadcastEvent('activity', {
       eventId,
       provider,
@@ -164,7 +192,7 @@ function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, pay
       matchStatus: payload?.matchStatus || null,
       rawLevelName: payload?.rawLevelName || null,
       fallbackLevelName: payload?.fallbackLevelName || null,
-    });
+    }, { profileId: ctx.profile.id });
   }
   return result;
 }
@@ -443,6 +471,146 @@ function renderObsSourceHtml(targetProfile, url) {
   return html;
 }
 
+function hexToRgba(hex, alpha) {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(String(hex || ''));
+  if (!m) return `rgba(22, 22, 26, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+function renderObsGoalHtml(targetProfile, url) {
+  const tpl = fs.readFileSync(path.join(UI_DIR, 'source-goal.html'), 'utf8');
+  const fx = store.getFxState();
+  const goalIdParam = url.searchParams.get('id') || url.searchParams.get('goal') || '';
+  let goal = null;
+  if (targetProfile) {
+    const db = store.openProfileDb(targetProfile.id);
+    goal = readGoalById(db, goalIdParam, targetProfile.baseCurrency, fx.ratesPerUsd, {
+      payoutCurrency: targetProfile.payoutCurrency || null,
+    });
+  }
+  const s = goal?.barStyle || {
+    bgMode: 'transparent', bgColor: '#00ff00', position: 'bottom-left',
+    cardBg: '#3728d6', accentColor: '#ffd60a', textColor: '#ffffff', opacity: 95, widthPx: 540,
+    hideProgressBar: false, hideAmount: false, showPercentage: false, showCurrencyCode: true,
+    showPayoutEquivalent: false, multiDisplayMode: 'active_only',
+  };
+  const bgMode = ['dark', 'transparent', 'chroma', 'color'].includes(s.bgMode) ? s.bgMode : 'transparent';
+  const bgInlineStyle = bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(s.bgColor || '') ? ` style="background:${s.bgColor};"` : '';
+  const pos = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center'].includes(s.position) ? s.position : 'bottom-left';
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 95;
+  const cardClass = op === 0 ? 'goal-card is-frameless' : 'goal-card';
+  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#3728d6', (op / 100).toFixed(2))};`;
+  const cardStyle = `${cardBgStyle}width:${Math.min(1000, Math.max(280, Number(s.widthPx) || 540))}px;color:${escHtmlAttr(s.textColor || '#ffffff')};`;
+  const cur = goal?.baseCurrency || targetProfile?.baseCurrency || 'USD';
+  const pr = goal?.progress || { collectedAmount: 0, activeTarget: 0, pct: 0, activeMilestone: null };
+  const fmtOpts = { showCurrencyCode: s.showCurrencyCode !== false };
+  const titleTxt = goal?.mode === 'multi' && s.multiDisplayMode === 'active_only' && pr.activeMilestone
+    ? `${goal.title}: ${pr.activeMilestone.label}`
+    : (goal?.title || 'Donation Goal');
+  const amtTxt = pr.activeTarget > 0
+    ? `${formatGoalAmount(pr.collectedAmount, cur, fmtOpts)} / ${formatGoalAmount(pr.activeTarget, cur, fmtOpts)}`
+    : formatGoalAmount(pr.collectedAmount, cur, fmtOpts);
+  const pctTxt = `${pr.pct}%`;
+  const bootJson = JSON.stringify({ goal, goalId: goal?.goalId || goalIdParam || '' }).replace(/</g, '\\u003c');
+
+  const vars = {
+    __GOAL_BG__: bgMode,
+    __GOAL_BG_STYLE__: bgInlineStyle,
+    __GOAL_POS__: pos,
+    __GOAL_CARD_CLASS__: cardClass,
+    __GOAL_CARD_STYLE__: cardStyle,
+    __GOAL_TITLE__: escHtmlAttr(titleTxt),
+    __GOAL_AMT_HIDDEN__: s.hideAmount ? ' hidden' : '',
+    __GOAL_AMT__: escHtmlAttr(amtTxt),
+    __GOAL_PCT_HIDDEN__: (!s.showPercentage || pr.activeTarget <= 0) ? ' hidden' : '',
+    __GOAL_PCT__: escHtmlAttr(pctTxt),
+    __GOAL_BAR_HIDDEN__: s.hideProgressBar ? ' hidden' : '',
+    __GOAL_FILL_STYLE__: `width:${pr.pct}%;background:${escHtmlAttr(s.accentColor || '#ffd60a')};`,
+    __GOAL_INIT_JSON__: bootJson,
+  };
+  let html = tpl;
+  for (const [k, v] of Object.entries(vars)) html = html.replaceAll(k, v);
+  return html;
+}
+
+function renderObsMilestonesHtml(targetProfile, url) {
+  const tpl = fs.readFileSync(path.join(UI_DIR, 'source-milestones.html'), 'utf8');
+  const fx = store.getFxState();
+  const goalIdParam = url.searchParams.get('id') || url.searchParams.get('goal') || '';
+  let goal = null;
+  if (targetProfile) {
+    const db = store.openProfileDb(targetProfile.id);
+    goal = readGoalById(db, goalIdParam, targetProfile.baseCurrency, fx.ratesPerUsd, {
+      payoutCurrency: targetProfile.payoutCurrency || null,
+    });
+  }
+  const s = goal?.boardStyle || {
+    layout: 'vertical', bgMode: 'transparent', bgColor: '#00ff00', position: 'top-left',
+    cardBg: '#16161a', accentColor: '#2997ff', textColor: '#ffffff', doneColor: '#30d158', pendingColor: '#48484a',
+    opacity: 92, widthPx: 340, showTitle: true, showTotal: true, showCompleted: true, showProgressBar: true,
+    showAmount: true, showCurrencyCode: true, maxVisible: 5,
+  };
+  const bgMode = ['dark', 'transparent', 'chroma', 'color'].includes(s.bgMode) ? s.bgMode : 'transparent';
+  const bgInlineStyle = bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(s.bgColor || '') ? ` style="background:${s.bgColor};"` : '';
+  const pos = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center'].includes(s.position) ? s.position : 'top-left';
+  const op = Number.isFinite(Number(s.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(s.opacity)))) : 92;
+  const cardClass = `ms-card${op === 0 ? ' is-frameless' : ''}${s.layout === 'compact' ? ' is-compact' : ''}`;
+  const cardBgStyle = op === 0 ? 'background:transparent;' : `background:${hexToRgba(s.cardBg || '#16161a', (op / 100).toFixed(2))};`;
+  const cardStyle = `${cardBgStyle}width:${Math.min(760, Math.max(260, Number(s.widthPx) || 340))}px;color:${escHtmlAttr(s.textColor || '#ffffff')};`;
+  const cur = goal?.baseCurrency || targetProfile?.baseCurrency || 'USD';
+  const pr = goal?.progress || { collectedAmount: 0, pct: 0 };
+  const fmtOpts = { showCurrencyCode: s.showCurrencyCode !== false };
+  const bootJson = JSON.stringify({ goal, goalId: goal?.goalId || goalIdParam || '' }).replace(/</g, '\\u003c');
+
+  const vars = {
+    __MS_BG__: bgMode,
+    __MS_BG_STYLE__: bgInlineStyle,
+    __MS_POS__: pos,
+    __MS_CARD_CLASS__: cardClass,
+    __MS_CARD_STYLE__: cardStyle,
+    __MS_TITLE_HIDDEN__: s.showTitle === false ? ' hidden' : '',
+    __MS_TITLE_STYLE__: `color:${escHtmlAttr(s.accentColor || '#2997ff')};`,
+    __MS_TITLE__: escHtmlAttr(goal?.title || 'Donothon Goals'),
+    __MS_TOTAL_HIDDEN__: s.showTotal === false ? ' hidden' : '',
+    __MS_TOTAL__: escHtmlAttr(formatGoalAmount(pr.collectedAmount, cur, fmtOpts)),
+    __MS_BAR_HIDDEN__: s.showProgressBar === false ? ' hidden' : '',
+    __MS_FILL_STYLE__: `width:${pr.pct}%;background:${escHtmlAttr(s.accentColor || '#2997ff')};`,
+    __MS_INIT_JSON__: bootJson,
+  };
+  let html = tpl;
+  for (const [k, v] of Object.entries(vars)) html = html.replaceAll(k, v);
+  return html;
+}
+
+function renderObsDockHtml(targetProfile) {
+  const tpl = fs.readFileSync(path.join(UI_DIR, 'dock.html'), 'utf8');
+  const fx = store.getFxState();
+  let initPayload = { profile: null, snapshot: null, overlay: null, goals: [], recentDonations: [] };
+  if (targetProfile) {
+    const db = store.openProfileDb(targetProfile.id);
+    const snap = readSnapshot(db);
+    const ov = readOverlayConfig(db);
+    const hist = readDonationHistory(db, { limit: 6 });
+    const goals = readGoals(db, targetProfile.baseCurrency, fx.ratesPerUsd, {
+      payoutCurrency: targetProfile.payoutCurrency || null,
+    });
+    initPayload = {
+      profile: {
+        id: targetProfile.id,
+        name: targetProfile.name,
+        baseCurrency: targetProfile.baseCurrency,
+        payoutCurrency: targetProfile.payoutCurrency || null,
+      },
+      snapshot: snap,
+      overlay: { ...ov, totalCreditMs: hist.stats.totalCreditMs },
+      goals,
+      recentDonations: hist.donations,
+    };
+  }
+  const bootJson = JSON.stringify(initPayload).replace(/</g, '\\u003c');
+  return tpl.replaceAll('__DOCK_INIT_JSON__', bootJson);
+}
+
 // ------------------------------------------------------------ HTTP Server ---
 
 const server = http.createServer(async (req, res) => {
@@ -467,7 +635,46 @@ const server = http.createServer(async (req, res) => {
       });
       return res.end(html);
     }
-    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css')) {
+    if (req.method === 'GET' && p === '/source/goal') {
+      const target = resolveObsProfile(url);
+      if (!target && url.searchParams.get('token')) {
+        return sendJson(res, 401, { error: 'invalid_obs_token' });
+      }
+      const html = renderObsGoalHtml(target, url);
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'content-length': Buffer.byteLength(html),
+      });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && p === '/source/milestones') {
+      const target = resolveObsProfile(url);
+      if (!target && url.searchParams.get('token')) {
+        return sendJson(res, 401, { error: 'invalid_obs_token' });
+      }
+      const html = renderObsMilestonesHtml(target, url);
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'content-length': Buffer.byteLength(html),
+      });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && p === '/dock') {
+      const target = resolveObsProfile(url);
+      if (!target && url.searchParams.get('token')) {
+        return sendJson(res, 401, { error: 'invalid_obs_token' });
+      }
+      const html = renderObsDockHtml(target);
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'content-length': Buffer.byteLength(html),
+      });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css' || p === '/source-goal.css' || p === '/source-milestones.css' || p === '/dock.css')) {
       return serveStaticFile(res, path.join(UI_DIR, p.slice(1)));
     }
 
@@ -517,6 +724,7 @@ const server = http.createServer(async (req, res) => {
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
         broadcastOverlayTotals();
+        broadcastGoals();
         broadcastEvent('profile_changed', { profile: created });
       }
       return sendJson(res, 200, { ok: true, profile: created, app: store.getAppMeta() });
@@ -530,6 +738,7 @@ const server = http.createServer(async (req, res) => {
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
         broadcastOverlayTotals();
+        broadcastGoals();
         broadcastEvent('profile_changed', { profile: switched });
       }
       return sendJson(res, 200, { ok: true, profile: switched, app: store.getAppMeta() });
@@ -540,6 +749,7 @@ const server = http.createServer(async (req, res) => {
       const updated = store.updateProfile(id, body);
       if (!updated) return sendJson(res, 404, { error: 'profile_not_found' });
       broadcastOverlayTotals();
+      broadcastGoals();
       return sendJson(res, 200, { ok: true, profile: updated, app: store.getAppMeta() });
     }
     if (req.method === 'DELETE' && p.startsWith('/api/profiles/')) {
@@ -551,6 +761,7 @@ const server = http.createServer(async (req, res) => {
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
         broadcastOverlayTotals();
+        broadcastGoals();
       }
       return sendJson(res, 200, { ...result, app: store.getAppMeta() });
     }
@@ -665,6 +876,7 @@ const server = http.createServer(async (req, res) => {
     // 7. SSE Stream (Panel & OBS)
     if (req.method === 'GET' && p === '/api/stream') {
       const role = url.searchParams.get('role') === 'obs' ? 'obs' : 'panel';
+      const widget = url.searchParams.get('widget') || (role === 'obs' ? 'timer' : 'panel');
       const scopedProfile = role === 'obs' && url.searchParams.get('profile') ? resolveObsProfile(url) : null;
       const ctx = scopedProfile
         ? { profile: scopedProfile, db: store.openProfileDb(scopedProfile.id), fx: store.getFxState() }
@@ -676,13 +888,17 @@ const server = http.createServer(async (req, res) => {
       });
       res.write('retry: 1500\n\n');
       res.write(`event: hello\ndata: ${JSON.stringify({ appVersion: APP_VERSION, bootId: ENGINE_BOOT_ID })}\n\n`);
-      addClient(res, { role, profileId: ctx?.profile?.id || null });
+      addClient(res, { role, profileId: ctx?.profile?.id || null, widget });
       if (ctx) {
         const snap = readSnapshot(ctx.db);
         const ov = readOverlayConfig(ctx.db);
         const hist = readDonationHistory(ctx.db, { limit: 1 });
+        const goals = readGoals(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd, {
+          payoutCurrency: ctx.profile.payoutCurrency || null,
+        });
         res.write(`event: state\ndata: ${JSON.stringify(snap)}\n\n`);
         res.write(`event: overlay\ndata: ${JSON.stringify({ ...ov, totalCreditMs: hist.stats.totalCreditMs, baseCurrency: ctx.profile.baseCurrency })}\n\n`);
+        res.write(`event: goals\ndata: ${JSON.stringify({ goals, baseCurrency: ctx.profile.baseCurrency, payoutCurrency: ctx.profile.payoutCurrency || null })}\n\n`);
       }
       req.on('close', () => removeClient(res));
       return;
@@ -709,12 +925,16 @@ const server = http.createServer(async (req, res) => {
         { payoutCurrency: ctx.profile.payoutCurrency || null },
       );
       const prevArchived = finCur.sessions.find((s) => !s.isActive) || null;
+      const goals = readGoals(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd, {
+        payoutCurrency: ctx.profile.payoutCurrency || null,
+      });
       return sendJson(res, 200, {
         profile: ctx.profile,
         payoutCurrency: finCur.payoutCurrency,
         payoutRate: finCur.payoutRate,
         snapshot: snap,
         overlay: ov,
+        goals,
         clients: clientStats(),
         sockets: allSocketStatuses(),
         tunnel: tunnelManager.getStatus(),
@@ -743,15 +963,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, readSnapshot(targetDb));
     }
     if (req.method === 'POST' && p === '/api/command/toggle') {
-      const snap = readSnapshot(ctx.db);
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const snap = readSnapshot(tCtx.db);
       const nextCmd = snap.state === 'running' ? { type: 'pause' } : { type: 'resume' };
       const opId = `tog-${crypto.randomUUID()}`;
       const hash = crypto.createHash('sha256').update(JSON.stringify(nextCmd)).digest('hex');
-      const result = executeCommand(ctx.db, nextCmd, opId, hash, null, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
-      if (result.status === 200 && result.changed) broadcast(result.body);
+      const result = executeCommand(tCtx.db, nextCmd, opId, hash, null, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd);
+      if (result.status === 200 && result.changed) broadcast(result.body, { profileId: tCtx.profile.id });
       return sendJson(res, result.status, result.body);
     }
     if (req.method === 'POST' && p === '/api/command') {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
       const opId = typeof req.headers['x-operation-id'] === 'string' && OP_ID_RE.test(req.headers['x-operation-id'])
         ? req.headers['x-operation-id']
         : `cmd-${crypto.randomUUID()}`;
@@ -761,19 +987,22 @@ const server = http.createServer(async (req, res) => {
       const validated = validateCommand(body);
       if (!validated.ok) return sendJson(res, 400, { error: 'invalid_command', message: validated.error });
       const hash = crypto.createHash('sha256').update(JSON.stringify(validated.command)).digest('hex');
-      const result = executeCommand(ctx.db, validated.command, opId, hash, null, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
-      if (result.status === 200 && result.changed) broadcast(result.body);
+      const result = executeCommand(tCtx.db, validated.command, opId, hash, null, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd);
+      if (result.status === 200 && result.changed) broadcast(result.body, { profileId: tCtx.profile.id });
       return sendJson(res, result.status, result.body);
     }
 
     // 10. Donations & Manual Entry & Reset Added & Soft-Delete
     if (req.method === 'GET' && p === '/api/donations') {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
       const limit = Number(url.searchParams.get('limit') || 150);
-      const rules = readDonationRules(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
+      const rules = readDonationRules(tCtx.db, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd);
       return sendJson(res, 200, {
-        baseCurrency: ctx.profile.baseCurrency,
-        ...readDonationHistory(ctx.db, { limit }),
-        unmatchedYoutubeLevels: readUnmatchedYoutubeLevels(ctx.db, rules),
+        baseCurrency: tCtx.profile.baseCurrency,
+        ...readDonationHistory(tCtx.db, { limit }),
+        unmatchedYoutubeLevels: readUnmatchedYoutubeLevels(tCtx.db, rules),
       });
     }
     if (req.method === 'POST' && p === '/api/donations/manual') {
@@ -848,9 +1077,11 @@ const server = http.createServer(async (req, res) => {
       const result = deleteDonations(ctx.db, {
         eventIds: body.eventIds,
         subtractFromTimer: body.subtractFromTimer === true,
+        baseCurrency: ctx.profile.baseCurrency,
       });
-      if (result.changed && result.snapshot) broadcast(result.snapshot);
-      broadcastOverlayTotals();
+      if (result.changed && result.snapshot) broadcast(result.snapshot, { profileId: ctx.profile.id });
+      broadcastOverlayTotals(ctx);
+      broadcastGoals(ctx);
       return sendJson(res, 200, { ok: true, ...result });
     }
     if (req.method === 'POST' && p === '/api/stats/reset-added') {
@@ -873,28 +1104,99 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || '{}');
       const result = resolveUnmatchedYoutubeLevel(ctx.db, body, ctx.profile.baseCurrency, ctx.fx);
       if (!result.ok) return sendJson(res, 400, result);
-      if (result.changed && result.snapshot) broadcast(result.snapshot);
-      broadcastOverlayTotals();
-      broadcastEvent('activity', { kind: 'yt_level_resolved', rawLevelName: body.rawLevelName || '' });
+      if (result.changed && result.snapshot) broadcast(result.snapshot, { profileId: ctx.profile.id });
+      broadcastOverlayTotals(ctx);
+      if (result.grossDelta !== 0) broadcastGoals(ctx);
+      broadcastEvent('activity', { kind: 'yt_level_resolved', rawLevelName: body.rawLevelName || '' }, { profileId: ctx.profile.id });
       return sendJson(res, 200, result);
+    }
+
+    // 11b. Donation Goals & Custom Milestones (Donogoals)
+    if (req.method === 'GET' && p === '/api/goals') {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const goals = readGoals(tCtx.db, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd, {
+        payoutCurrency: tCtx.profile.payoutCurrency || null,
+      });
+      const sessions = readFinanceSessions(tCtx.db);
+      const activeSess = sessions.find((s) => s.endedAtMs === null) || sessions[sessions.length - 1] || null;
+      return sendJson(res, 200, {
+        baseCurrency: tCtx.profile.baseCurrency,
+        payoutCurrency: tCtx.profile.payoutCurrency || null,
+        activeSessionStartedAtMs: activeSess ? activeSess.startedAtMs : 0,
+        goals,
+      });
+    }
+    if (req.method === 'POST' && p === '/api/goals') {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const body = JSON.parse(await readBody(req) || '{}');
+      const created = createGoal(tCtx.db, body, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd, {
+        payoutCurrency: tCtx.profile.payoutCurrency || null,
+      });
+      const payload = broadcastGoals(tCtx);
+      return sendJson(res, 200, { ok: true, goal: created, goals: payload.goals });
+    }
+    if (req.method === 'POST' && p.startsWith('/api/goals/') && p.endsWith('/calculate')) {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const id = decodeURIComponent(p.slice('/api/goals/'.length, -'/calculate'.length));
+      const body = JSON.parse(await readBody(req) || '{}');
+      const resCalc = calculateGoalFromDonations(
+        tCtx.db,
+        id,
+        { sinceMs: body.sinceMs, preset: body.preset },
+        tCtx.profile.baseCurrency,
+        tCtx.fx.ratesPerUsd,
+        { payoutCurrency: tCtx.profile.payoutCurrency || null },
+      );
+      if (!resCalc) return sendJson(res, 404, { error: 'goal_not_found' });
+      const payload = broadcastGoals(tCtx);
+      return sendJson(res, 200, { ...resCalc, goals: payload.goals });
+    }
+    if (req.method === 'PUT' && p.startsWith('/api/goals/')) {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const id = decodeURIComponent(p.slice('/api/goals/'.length));
+      const body = JSON.parse(await readBody(req) || '{}');
+      const updated = updateGoal(tCtx.db, id, body, tCtx.profile.baseCurrency, tCtx.fx.ratesPerUsd, {
+        payoutCurrency: tCtx.profile.payoutCurrency || null,
+      });
+      if (!updated) return sendJson(res, 404, { error: 'goal_not_found' });
+      const payload = broadcastGoals(tCtx);
+      return sendJson(res, 200, { ok: true, goal: updated, goals: payload.goals });
+    }
+    if (req.method === 'DELETE' && p.startsWith('/api/goals/')) {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const id = decodeURIComponent(p.slice('/api/goals/'.length));
+      const del = deleteGoal(tCtx.db, id);
+      if (!del.ok) return sendJson(res, del.error === 'goal_not_found' ? 404 : 400, del);
+      const payload = broadcastGoals(tCtx);
+      return sendJson(res, 200, { ok: true, goals: payload.goals });
     }
 
     // 12. OBS Overlay Config
     if (req.method === 'GET' && p === '/api/overlay-config') {
-      const scopedProfile = url.searchParams.get('profile') ? resolveObsProfile(url) : null;
-      if (url.searchParams.get('profile') && !scopedProfile) {
-        return sendJson(res, 401, { error: 'invalid_obs_token' });
-      }
-      const targetProf = scopedProfile || ctx.profile;
-      const targetDb = scopedProfile ? store.openProfileDb(scopedProfile.id) : ctx.db;
-      const cfg = readOverlayConfig(targetDb);
-      const hist = readDonationHistory(targetDb, { limit: 1 });
-      return sendJson(res, 200, { ...cfg, totalCreditMs: hist.stats.totalCreditMs, baseCurrency: targetProf.baseCurrency });
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
+      const cfg = readOverlayConfig(tCtx.db);
+      const hist = readDonationHistory(tCtx.db, { limit: 1 });
+      return sendJson(res, 200, { ...cfg, totalCreditMs: hist.stats.totalCreditMs, baseCurrency: tCtx.profile.baseCurrency });
     }
     if (req.method === 'PUT' && p === '/api/overlay-config') {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const tCtx = scoped.ctx;
       const body = JSON.parse(await readBody(req) || '{}');
-      const saved = updateOverlayConfig(ctx.db, body);
-      broadcastOverlayTotals();
+      const saved = updateOverlayConfig(tCtx.db, body);
+      broadcastOverlayTotals(tCtx);
       return sendJson(res, 200, saved);
     }
 

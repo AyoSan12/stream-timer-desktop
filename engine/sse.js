@@ -2,14 +2,14 @@
 // so Home -> Integration Readiness can report exact connected OBS sources.
 
 const HEARTBEAT_MS = 15_000;
-const clients = new Map(); // res -> { role: 'panel' | 'obs', profileId }
+const clients = new Map(); // res -> { role: 'panel' | 'obs', profileId, widget }
 
 function formatEvent(name, data) {
   return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-export function addClient(res, { role = 'panel', profileId = null } = {}) {
-  clients.set(res, { role, profileId });
+export function addClient(res, { role = 'panel', profileId = null, widget = 'panel' } = {}) {
+  clients.set(res, { role, profileId, widget });
 }
 
 export function removeClient(res) {
@@ -35,11 +35,20 @@ export function broadcast(snapshot, opts = {}) {
 export function clientStats() {
   let panel = 0;
   let obs = 0;
+  const byWidget = { timer: 0, goal: 0, milestones: 0, dock: 0 };
   for (const meta of clients.values()) {
-    if (meta.role === 'obs') obs += 1;
-    else panel += 1;
+    if (meta.role === 'obs') {
+      obs += 1;
+      if (meta.widget && Object.prototype.hasOwnProperty.call(byWidget, meta.widget)) {
+        byWidget[meta.widget] += 1;
+      } else {
+        byWidget.timer += 1;
+      }
+    } else {
+      panel += 1;
+    }
   }
-  return { total: clients.size, panel, obs };
+  return { total: clients.size, panel, obs, byWidget };
 }
 
 const heartbeat = setInterval(() => {
