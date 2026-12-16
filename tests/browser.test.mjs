@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { assert, eq, runCases, summarize } from './harness.mjs';
@@ -21,10 +22,40 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-ui-test-'));
 const evDir = path.join(process.cwd(), 'evidence');
 fs.mkdirSync(evDir, { recursive: true });
 
+// Mock FxTwitter host for UI8 (a 3-photo X post). Photos are real PNGs rendered by Playwright later.
+const mockPhotos = [];
+const mockX = http.createServer((rq, rs) => {
+  const base = `http://127.0.0.1:${mockX.address().port}`;
+  const pm = /^\/media\/p(\d)\.png$/.exec(rq.url);
+  if (pm && mockPhotos[Number(pm[1])]) {
+    rs.writeHead(200, { 'content-type': 'image/png', 'content-length': mockPhotos[Number(pm[1])].length });
+    return rs.end(mockPhotos[Number(pm[1])]);
+  }
+  if (/^\/fx\/[^/]+\/status\/200/.test(rq.url)) {
+    rs.writeHead(200, { 'content-type': 'application/json' });
+    return rs.end(JSON.stringify({ code: 200, tweet: { text: 'three', possibly_sensitive: false, author: { screen_name: 'streamtimer' }, media: { all: [0, 1, 2].map((n) => ({ type: 'photo', url: `${base}/media/p${n}.png`, width: 1280, height: 720 })) } } }));
+  }
+  rs.writeHead(404, { 'content-type': 'application/json' });
+  rs.end('{"code":404}');
+});
+await new Promise((r) => mockX.listen(0, '127.0.0.1', r));
+const mockBase = `http://127.0.0.1:${mockX.address().port}`;
+
 async function startEngine() {
   const child = spawn(process.execPath, ['engine/main.js'], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: '0', STREAM_TIMER_DATA_DIR: tmpDir, FX_AUTO_FETCH: '0' },
+    env: {
+      ...process.env,
+      PORT: '0',
+      STREAM_TIMER_DATA_DIR: tmpDir,
+      FX_AUTO_FETCH: '0',
+      STREAM_TIMER_FXTWITTER_BASE: `${mockBase}/fx`,
+      STREAM_TIMER_VXTWITTER_BASE: `${mockBase}/vx`,
+      STREAM_TIMER_SYNDICATION_BASE: `${mockBase}/syn`,
+      STREAM_TIMER_MEDIA_ALLOW_LOOPBACK: '1',
+      STREAM_TIMER_YTDLP_PATH: 'none',
+      STREAM_TIMER_YT_OEMBED: '0',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const port = await new Promise((resolve, reject) => {
@@ -600,7 +631,7 @@ cases.push({
 
     // 1. Verify macOS Left Sidebar has all 8 navigation items & collapsible toggle works
     const navCount = await page.locator('#mainNav .nav-btn').count();
-    eq(navCount, 8, 'Left sidebar renders all 8 navigation items');
+    eq(navCount, 9, 'Left sidebar renders all 9 navigation items');
     assert(await page.locator('#nav-goals').isVisible(), 'Goals & Milestones sidebar item visible');
     await page.locator('#sidebarToggleBtn').click();
     await page.waitForTimeout(150);
@@ -794,6 +825,161 @@ cases.push({
   },
 });
 
+cases.push({
+  id: 'UI8-alerts-mediashare-view-obs-tab-payload-inspector-and-overlay',
+  async fn() {
+    // Real PNG photos for the mock X post (3 distinct gradients).
+    const shot = await browser.newPage({ viewport: { width: 640, height: 360 } });
+    for (const [i, g] of ['#2997ff,#5e5ce6', '#30d158,#0a84ff', '#ff9f0a,#ff375f'].entries()) {
+      await shot.setContent(`<body style="margin:0"><div style="width:640px;height:360px;background:linear-gradient(135deg,${g});display:grid;place-items:center;font:700 120px system-ui;color:#fff">${i + 1}</div></body>`);
+      mockPhotos[i] = await shot.screenshot();
+    }
+    await shot.close();
+
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`${eng.base}/?desktop=1&theme=dark`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
+    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
+
+    const bootJson = await (await fetch(`${eng.base}/api/app/bootstrap`)).json();
+    const profId = bootJson.activeProfile.id;
+    const tok = bootJson.activeProfile.readToken;
+    const ctl = (action) => fetch(`${eng.base}/api/alerts/control`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+    await ctl('clear');
+    await ctl('skip');
+
+    // 1. Sidebar item + single-row header with 3 tabs
+    await page.locator('#nav-alerts').click();
+    await page.waitForTimeout(300);
+    const hdr = await page.evaluate(() => {
+      const head = document.querySelector('#view-alerts .view-head');
+      const sub = head.querySelector('.view-sub').getBoundingClientRect();
+      const seg = head.querySelector('.segmented').getBoundingClientRect();
+      return { segH: Math.round(seg.height), noOverlap: sub.right <= seg.left - 8, tabs: head.querySelectorAll('[data-alert-tab]').length };
+    });
+    eq(hdr.tabs, 3, 'Alerts view has 3 tabs (Live Queue, Alert Pop-Up, Mediashare Rules)');
+    assert(hdr.segH <= 44, `Alerts header segmented control stays single-row (${hdr.segH}px)`);
+    assert(hdr.noOverlap, 'Alerts subtitle never collides with the tabs');
+
+    // 2. Live Queue: pause from the UI, queue a test alert, see it in Up Next
+    await page.locator('#alPauseBtn').click();
+    await page.waitForFunction(() => document.getElementById('alQueuePill').textContent.startsWith('Paused'), null, { timeout: 3000 });
+    await page.locator('#alTestAlertBtn').click();
+    await page.waitForFunction(() => document.getElementById('alUpNextCount').textContent === '1', null, { timeout: 3000 });
+    assert((await page.locator('#alUpNextList').textContent()).includes('Test Viewer'), 'Queued test alert shows in Up Next');
+    await page.screenshot({ path: path.join(evDir, '30-alerts-live-queue-dark.png') });
+    await page.locator('#alUpNextList [data-al-remove]').first().click();
+    await page.waitForFunction(() => document.getElementById('alUpNextCount').textContent === '0', null, { timeout: 3000 });
+
+    // 3. Alert Pop-Up: WYSIWYG iframe preview + auto-save
+    await page.locator('[data-alert-tab="popup"]').click();
+    await page.frameLocator('#alPreviewFrame').locator('.alert-shell').waitFor({ timeout: 5000 });
+    await page.selectOption('[data-al="animationIn"]', 'zoom-in');
+    await page.selectOption('[data-al="position"]', 'bottom-center');
+    await page.waitForTimeout(900);
+    const cfg1 = await (await fetch(`${eng.base}/api/alerts/config`)).json();
+    eq(cfg1.alert.animationIn, 'zoom-in', 'Animation In auto-saved');
+    eq(cfg1.alert.position, 'bottom-center', 'Position auto-saved');
+    eq(await page.frameLocator('#alPreviewFrame').locator('#stage').getAttribute('data-pos'), 'bottom-center', 'Preview iframe follows position live');
+    await page.screenshot({ path: path.join(evDir, '31-alerts-popup-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '31b-alerts-popup-light.png') });
+
+    // 4. Mediashare Rules: per-source pricing auto-save
+    await page.locator('[data-alert-tab="media"]').click();
+    await page.fill('tr[data-src="x"] [data-src-field="imageDurationSec"]', '30');
+    await page.waitForTimeout(900);
+    const cfg2 = await (await fetch(`${eng.base}/api/alerts/config`)).json();
+    eq(cfg2.mediashare.sources.x.imageDurationSec, 30, 'X image duration auto-saved from the pricing table');
+    await page.screenshot({ path: path.join(evDir, '32-alerts-mediashare-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '32b-alerts-mediashare-dark.png') });
+
+    let a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `Alerts view unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    // 5. Real pipeline: manual donation with an X link -> queue -> transparent overlay slideshow
+    await page.locator('[data-alert-tab="queue"]').click();
+    await fetch(`${eng.base}/api/donations/manual`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ gifterName: 'PhotoFan', source: 'Manual', amount: 25, currency: 'USD', message: 'look at this https://x.com/streamtimer/status/200' }),
+    });
+    await page.waitForFunction(() => document.getElementById('alUpNextCount').textContent === '1', null, { timeout: 4000 });
+    assert((await page.locator('#alUpNextList').textContent()).includes('PhotoFan'), 'Manual donation with X link queued as media');
+
+    const obs = await ctx.newPage();
+    await obs.setViewportSize({ width: 640, height: 520 });
+    await obs.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        window.__f1Alerts = {
+          htmlColor: getComputedStyle(document.documentElement).backgroundColor,
+          bodyColor: getComputedStyle(document.body).backgroundColor,
+          pos: document.getElementById('stage')?.dataset.pos,
+        };
+      });
+    });
+    await obs.goto(`${eng.base}/source/alerts?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}`, { waitUntil: 'domcontentloaded' });
+    const f1 = await obs.evaluate(() => window.__f1Alerts);
+    eq(f1.htmlColor, 'rgba(0, 0, 0, 0)', '/source/alerts Frame-1 <html> is true alpha-0');
+    eq(f1.bodyColor, 'rgba(0, 0, 0, 0)', '/source/alerts Frame-1 <body> is true alpha-0');
+    eq(f1.pos, 'bottom-center', '/source/alerts Frame-1 uses saved position (SSR)');
+    await page.locator('#alPauseBtn').click();
+    await obs.waitForSelector('.alert-shell .slide-img', { timeout: 8000 });
+    eq(await obs.locator('.slide-img').count(), 3, 'X multi-photo post renders 3 slides');
+    eq(await obs.locator('.slide-dot').count(), 3, 'Slideshow shows 3 dots');
+    assert((await obs.locator('.alert-platform-badge').textContent()).trim().length > 0, 'Platform badge shown');
+    await obs.waitForFunction(() => [...document.querySelectorAll('.slide-img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 5000 });
+    await obs.waitForTimeout(500);
+    await obs.screenshot({ path: path.join(evDir, '33-obs-alerts-x-slideshow-transparent.png'), omitBackground: true });
+    await page.waitForFunction(() => document.getElementById('alNowState').textContent === 'Playing', null, { timeout: 3000 });
+    await page.screenshot({ path: path.join(evDir, '30b-alerts-now-playing-dark.png') });
+
+    // 6. OBS Studio 5th tab
+    await page.locator('#nav-overlay').click();
+    await page.locator('[data-obs-tab="alerts"]').click();
+    await page.waitForTimeout(400);
+    assert((await page.locator('#obsAlertsUrlBox').textContent()).includes('/source/alerts'), 'OBS Alerts tab shows /source/alerts URL');
+    assert((await page.locator('#obsMediaUrlBox').textContent()).includes('/source/mediashare'), 'OBS Alerts tab shows /source/mediashare URL');
+    await page.waitForFunction(() => !document.getElementById('obsDotAlerts').hidden, null, { timeout: 4000 }).catch(() => {});
+    await page.screenshot({ path: path.join(evDir, '34-obs-studio-alerts-dark.png') });
+    a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `OBS Alerts tab unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    // 7. Integrations 4th tab: Payload Inspector
+    await page.locator('#nav-integrations').click();
+    await page.locator('[data-integ-tab="payloads"]').click();
+    await page.waitForSelector('#plList .pl-row', { timeout: 4000 });
+    await page.locator('#plList .pl-row summary').first().click();
+    assert((await page.locator('#plList').textContent()).includes('PhotoFan'), 'Payload Inspector shows the raw manual payload');
+    await page.screenshot({ path: path.join(evDir, '35-integrations-payload-inspector-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '35b-integrations-payload-inspector-light.png') });
+    a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `Payload Inspector unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    // 8. Dock Alerts strip
+    const dock = await ctx.newPage();
+    await dock.setViewportSize({ width: 340, height: 760 });
+    await dock.goto(`${eng.base}/dock?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}`, { waitUntil: 'domcontentloaded' });
+    await dock.waitForTimeout(400);
+    const dockNow = await dock.locator('#dockAlertNow').textContent();
+    assert(dockNow.includes('PhotoFan'), `Dock Alerts strip shows the playing alert (${dockNow})`);
+    await dock.locator('#dockAlertSkipBtn').click();
+    await obs.waitForFunction(() => !document.querySelector('.alert-shell'), null, { timeout: 4000 });
+    await dock.screenshot({ path: path.join(evDir, '36-obs-dock-alerts.png') });
+
+    await dock.close();
+    await obs.close();
+    await ctx.close();
+    return { alertsView: true, overlaySlideshow: true, payloadInspector: true, dockAlerts: true };
+  },
+});
+
 try {
   const results = await runCases(cases);
   console.log(JSON.stringify(summarize(results)));
@@ -802,6 +988,7 @@ try {
 } finally {
   await browser.close();
   eng.child.kill();
+  mockX.close();
   await new Promise((r) => setTimeout(r, 250));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

@@ -36,7 +36,13 @@ const setupFiles = fs.existsSync(nsisDir)
 if (setupFiles.length === 0) {
   throw new Error(`No NSIS *-setup.exe found in ${nsisDir}`);
 }
-const builtSetup = path.join(nsisDir, setupFiles[0]);
+// Pick the bundle for this version: readdir order is alphabetical, so [0] was an old release.
+const appVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const setupName = setupFiles.find((f) => f.includes(`_${appVersion}_`));
+if (!setupName) {
+  throw new Error(`No NSIS setup for v${appVersion} in ${nsisDir}`);
+}
+const builtSetup = path.join(nsisDir, setupName);
 const rootSetup = path.join(ROOT, 'Stream-Timer-Setup.exe');
 fs.copyFileSync(builtSetup, rootSetup);
 

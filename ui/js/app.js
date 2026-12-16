@@ -354,9 +354,10 @@ function switchView(viewId) {
   if (viewId === 'home') loadHome();
   else if (viewId === 'timer') { loadRules(); loadOverlay(); }
   else if (viewId === 'goals') loadGoals();
+  else if (viewId === 'alerts') { loadAlerts(); switchAlertTab(activeAlertTab); }
   else if (viewId === 'donations') loadDonations();
   else if (viewId === 'finance') loadFinance();
-  else if (viewId === 'overlay') { loadOverlay(); loadGoals(); renderObsDockPanel(); }
+  else if (viewId === 'overlay') { loadOverlay(); loadGoals(); loadAlerts(); renderObsDockPanel(); }
   else if (viewId === 'integrations') loadIntegrations();
   else if (viewId === 'settings') renderFxRatesList();
 }
@@ -379,6 +380,8 @@ function switchObsTab(tabId = 'timer') {
   $('obsPanelGoal').hidden = tabId !== 'goal';
   $('obsPanelMilestones').hidden = tabId !== 'milestones';
   $('obsPanelDock').hidden = tabId !== 'dock';
+  $('obsPanelAlerts').hidden = tabId !== 'alerts';
+  if (tabId === 'alerts') renderObsAlertsPanel();
   if (tabId === 'goal' || tabId === 'milestones') renderObsGoalAndMsPreviews();
   else if (tabId === 'dock') renderObsDockPanel();
 }
@@ -866,6 +869,13 @@ async function hydrateActiveWorkspace() {
           renderHomeGoalPulse(goalsList);
         }
       },
+      onAlerts: (q) => { ingestAlertsQueue(q); renderAlertsQueue(); },
+      onAlertsConfig: (cfg) => {
+        if (!cfg || alertSaveTimer) return;
+        alertsCfg = cfg;
+        renderAlertControls();
+        postAlertPreview();
+      },
       onActivity: (ev) => {
         if (ev && ev.matchStatus === 'unmatched_fallback' && ev.rawLevelName) {
           showToast(`New YouTube tier detected: "${ev.rawLevelName}", applied as ${ev.fallbackLevelName || 'Default'}. Map it in 1 click inside Settings → YouTube Catalog.`, 7500);
@@ -891,7 +901,7 @@ async function hydrateActiveWorkspace() {
     requestAnimationFrame(renderClockTick);
   }
 
-  await Promise.all([loadRules(), loadOverlay(), loadGoals(), loadDonations(), loadHome(), loadIntegrations(), loadFinance()]);
+  await Promise.all([loadRules(), loadOverlay(), loadGoals(), loadDonations(), loadHome(), loadIntegrations(), loadFinance(), loadAlerts()]);
   renderObsDockPanel();
   renderFxRatesList();
   switchView(activeView || 'home');
@@ -942,6 +952,7 @@ async function loadHome() {
   if ($('obsDotGoal')) $('obsDotGoal').hidden = !(bw.goal > 0);
   if ($('obsDotMilestones')) $('obsDotMilestones').hidden = !(bw.milestones > 0);
   if ($('obsDotDock')) $('obsDotDock').hidden = !(bw.dock > 0);
+  if ($('obsDotAlerts')) $('obsDotAlerts').hidden = !((bw.alerts || 0) + (bw.mediashare || 0) > 0);
   if ($('obsDockConnBadge')) {
     $('obsDockConnBadge').textContent = bw.dock > 0 ? `${bw.dock} docked live` : 'Ready';
     $('obsDockConnBadge').className = bw.dock > 0 ? 'pill pill-ok' : 'pill';
@@ -974,6 +985,12 @@ async function loadHome() {
       status: h.fx.lastUpdatedAtMs > 0 ? 'ok' : 'warn',
       detail: h.fx.lastUpdatedAtMs > 0 ? `${h.fx.currencyCount} live (${h.fx.provider})` : 'Baseline',
       goto: 'settings',
+    },
+    {
+      label: 'Alerts & Media Queue',
+      status: h.alerts && !h.alerts.paused ? 'ok' : 'warn',
+      detail: h.alerts ? `${h.alerts.paused ? 'Paused' : 'Active'} · ${h.alerts.pendingCount} queued` : 'Ready',
+      goto: 'alerts',
     },
     {
       label: 'Local Webhook Tunnel',
@@ -2654,6 +2671,8 @@ function bindAllEvents() {
       $('integPanelSockets').hidden = tId !== 'sockets';
       $('integPanelWebhooks').hidden = tId !== 'webhooks';
       $('integPanelTest').hidden = tId !== 'test';
+      $('integPanelPayloads').hidden = tId !== 'payloads';
+      if (tId === 'payloads') loadPayloadLogs();
     });
   });
   document.querySelectorAll('[data-set-tab]').forEach((b) => {
@@ -3544,11 +3563,375 @@ function bindAllEvents() {
   });
 }
 
+// -------------------------------------------------- Alerts & Mediashare -----
+
+let alertsCfg = null;
+let alertsQ = null;
+let alertsQOffsetMs = 0;
+let activeAlertTab = 'queue';
+let obsAlertsRevealed = false;
+let alertSaveTimer = null;
+let alertPatch = { alert: {}, mediashare: {} };
+let alertNowTicker = null;
+
+const ALERT_PRESET_COLORS = {
+  midnight: { cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff' },
+  frameless: { cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff' },
+  emerald: { cardBg: '#0c261b', accentColor: '#30d158', textColor: '#ffffff' },
+  crimson: { cardBg: '#2b1218', accentColor: '#ff453a', textColor: '#ffffff' },
+  indigo: { cardBg: '#2b2478', accentColor: '#ffd60a', textColor: '#ffffff' },
+};
+const MEDIA_KIND_LABEL = { images: 'Photos', video: 'Video', youtube: 'YouTube', x: 'X', tiktok: 'TikTok', instagram: 'Instagram', image: 'Image' };
+
+function buildAlertsObsUrl(route = '/source/alerts', masked = true, extra = '') {
+  if (!activeProfile) return '';
+  const tok = masked ? '••••••••' : encodeURIComponent(activeProfile.readToken);
+  return `${window.location.origin}${route}?profile=${encodeURIComponent(activeProfile.id)}&token=${tok}${extra}`;
+}
+
+function switchAlertTab(tabId = 'queue') {
+  activeAlertTab = tabId;
+  document.querySelectorAll('[data-alert-tab]').forEach((x) => x.classList.toggle('active', x.dataset.alertTab === tabId));
+  $('alertPanelQueue').hidden = tabId !== 'queue';
+  $('alertPanelPopup').hidden = tabId !== 'popup';
+  $('alertPanelMedia').hidden = tabId !== 'media';
+  if (tabId === 'popup') ensurePreviewFrame('alPreviewFrame');
+}
+
+function ensurePreviewFrame(id) {
+  const fr = $(id);
+  if (fr && !fr.getAttribute('src')) fr.src = '/source/alerts?preview=1';
+  else postAlertPreview();
+}
+
+function sampleAlertCurrent() {
+  const a = alertsCfg?.alert || {};
+  const cur = getCurrency();
+  const amt = Math.max(Number(alertsCfg?.mediashare?.sources?.x?.minAmount) || 1, 1) * 5;
+  return {
+    itemId: 'preview',
+    gifterName: 'Alex',
+    platformLabel: 'Saweria',
+    platformDot: '#30d158',
+    amountText: fmtGoalMoney(amt, cur, a.showCurrencyCode !== false),
+    chips: [],
+    message: 'Love the stream! Keep going',
+    createdAtMs: Date.now(),
+    textHidden: false,
+    media: null,
+    animationIn: a.animationIn || 'slide-up',
+    animationOut: a.animationOut || 'fade',
+    animationDurationMs: a.animationDurationMs || 380,
+    sound: { enabled: false, volume: 0, custom: false },
+  };
+}
+
+function postAlertPreview({ animate = false, replay = false } = {}) {
+  if (!alertsCfg) return;
+  for (const id of ['alPreviewFrame', 'obsAlertsPreviewFrame']) {
+    const fr = $(id);
+    if (!fr || !fr.contentWindow || !fr.getAttribute('src')) continue;
+    fr.contentWindow.postMessage({ type: 'alerts-preview', config: alertsCfg, current: sampleAlertCurrent(), animate, replay }, window.location.origin);
+  }
+}
+
+function setAlertSavedPill(state) {
+  for (const id of ['alSavedPill', 'alMsSavedPill']) {
+    const el = $(id);
+    if (!el) continue;
+    el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
+    el.textContent = state === 'saving' ? 'Saving…' : 'Auto-saved ✓';
+  }
+}
+
+function scheduleAlertSave(section, patch) {
+  if (section === 'mediashare' && patch.sources) {
+    alertPatch.mediashare.sources = alertPatch.mediashare.sources || {};
+    for (const [k, v] of Object.entries(patch.sources)) {
+      alertPatch.mediashare.sources[k] = { ...(alertPatch.mediashare.sources[k] || {}), ...v };
+    }
+  } else {
+    Object.assign(alertPatch[section], patch);
+  }
+  setAlertSavedPill('saving');
+  if (alertSaveTimer) clearTimeout(alertSaveTimer);
+  alertSaveTimer = setTimeout(flushAlertSave, 380);
+}
+
+async function flushAlertSave() {
+  alertSaveTimer = null;
+  const body = alertPatch;
+  alertPatch = { alert: {}, mediashare: {} };
+  const r = await api('/api/alerts/config', { method: 'PUT', body });
+  if (r.ok && r.data) {
+    alertsCfg = { alert: r.data.alert, mediashare: r.data.mediashare };
+    renderAlertControls();
+    postAlertPreview();
+  }
+  setAlertSavedPill('saved');
+}
+
+function readAlertField(el) {
+  if (el.type === 'checkbox') return el.checked;
+  if (el.type === 'number' || el.type === 'range') return el.value === '' ? undefined : Number(el.value);
+  return el.value;
+}
+
+function setFieldValue(el, val) {
+  if (document.activeElement === el) return;
+  if (el.type === 'checkbox') el.checked = Boolean(val);
+  else el.value = val ?? '';
+}
+
+function renderAlertControls() {
+  if (!alertsCfg) return;
+  const { alert, mediashare } = alertsCfg;
+  document.querySelectorAll('[data-al]').forEach((el) => setFieldValue(el, alert[el.dataset.al]));
+  document.querySelectorAll('[data-ms]').forEach((el) => setFieldValue(el, mediashare[el.dataset.ms]));
+  document.querySelectorAll('.al-src-table tr[data-src]').forEach((tr) => {
+    const src = mediashare.sources[tr.dataset.src] || {};
+    tr.querySelectorAll('[data-src-field]').forEach((el) => setFieldValue(el, src[el.dataset.srcField]));
+  });
+  const cur = getCurrency();
+  $('alPriceCurPill').textContent = `${cur} · per donation`;
+  $('alMinAmountLbl').textContent = `Minimum Alert Amount (${cur})`;
+  $('alPayoutWrap').hidden = !activeProfile?.payoutCurrency;
+  $('alSoundName').textContent = alert.customSoundExt ? `Custom sound (.${alert.customSoundExt})` : 'Built-in Chime';
+  $('alSoundResetBtn').hidden = !alert.customSoundExt;
+}
+
+function alertRowHtml(it, { actions = '' } = {}) {
+  const media = it.mediaType ? ` · ${MEDIA_KIND_LABEL[it.mediaType] || it.mediaType}` : '';
+  const note = it.note && it.status !== 'done' ? ` · ${escHtml(String(it.note).replace(/_/g, ' '))}` : '';
+  return `<div class="al-row" data-item="${escHtml(it.itemId)}">
+    <div class="al-row-main">
+      <strong>${escHtml(it.gifterName)}</strong>
+      <span class="al-row-sub"><span class="al-badge is-light"><i style="background:${escHtml(it.platformDot)}"></i>${escHtml(it.platformLabel)}</span>${escHtml(media)}${note}${it.message ? ` · ${escHtml(it.message)}` : ''}</span>
+    </div>
+    <span class="al-row-amt">${escHtml(it.amountText)}</span>
+    <span class="btn-row">${actions}</span>
+  </div>`;
+}
+
+function renderAlertNowProgress() {
+  const cur = alertsQ?.current;
+  const fill = document.querySelector('#alNowCard .al-now-fill');
+  if (!cur || !fill) return;
+  const now = Date.now() + alertsQOffsetMs;
+  const pct = Math.max(0, Math.min(100, ((now - cur.startedAtMs) / Math.max(1, cur.endsAtMs - cur.startedAtMs)) * 100));
+  fill.style.width = `${pct.toFixed(1)}%`;
+}
+
+function renderAlertsQueue() {
+  const q = alertsQ;
+  if (!q) return;
+  const queuedTxt = `${q.pendingCount} queued`;
+  $('alQueuePill').textContent = `${q.paused ? 'Paused' : 'Active'} · ${queuedTxt}`;
+  $('alQueuePill').className = q.paused ? 'pill pill-warn' : 'pill pill-ok';
+  const yt = q.ytdlp || {};
+  const ms = alertsCfg?.mediashare;
+  const needsYt = ms && (ms.sources?.tiktok?.enabled || ms.sources?.instagram?.enabled);
+  $('alYtdlpPill').hidden = !needsYt;
+  $('alYtdlpPill').className = yt.ready ? 'pill pill-ok' : 'pill pill-warn';
+  $('alYtdlpPill').textContent = yt.ready ? 'yt-dlp ready' : (yt.status === 'downloading' ? 'yt-dlp installing…' : 'yt-dlp not installed');
+  $('alYtdlpDot').className = `check-dot ${yt.ready ? 'ok' : 'warn'}`;
+  $('alYtdlpBtn').textContent = yt.ready ? 'Ready ✓' : (yt.status === 'downloading' ? 'Installing…' : 'Install yt-dlp');
+  $('alYtdlpBtn').disabled = Boolean(yt.ready) || yt.status === 'downloading';
+  if ($('obsYtdlpDot')) {
+    $('obsYtdlpDot').className = `check-dot ${yt.ready ? 'ok' : 'warn'}`;
+    $('obsYtdlpTxt').textContent = yt.ready ? 'yt-dlp ready' : 'Install yt-dlp in Mediashare Rules';
+  }
+
+  $('alPauseBtn').textContent = q.paused ? 'Resume' : 'Pause';
+  $('alMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
+  $('alSkipBtn').disabled = !q.current;
+  $('alClearBtn').disabled = q.pendingCount === 0;
+
+  const cur = q.current;
+  $('alNowState').textContent = q.paused && !cur ? 'Paused' : (cur ? 'Playing' : 'Idle');
+  $('alNowState').className = cur ? 'pill pill-ok' : (q.paused ? 'pill pill-warn' : 'pill');
+  const box = $('alNowCard');
+  if (!cur) {
+    box.innerHTML = `<div class="al-now-empty">${q.paused ? 'Queue paused. New donations wait in Up Next.' : 'Waiting for the next donation…'}</div>`;
+  } else {
+    const kind = cur.media ? (MEDIA_KIND_LABEL[cur.media.kind] || 'Media') : (cur.note ? `Text alert · ${String(cur.note).replace(/_/g, ' ')}` : 'Text alert');
+    box.innerHTML = `<div class="al-now-head">
+        <span class="al-badge"><i style="background:${escHtml(cur.platformDot)}"></i>${escHtml(cur.platformLabel)}</span>
+        <span class="al-now-amt">${escHtml(cur.amountText)}</span>
+      </div>
+      <div class="al-now-donor">${escHtml(cur.gifterName)}</div>
+      ${cur.message ? `<div class="al-now-msg">${escHtml(cur.message)}</div>` : ''}
+      <div class="al-now-meta"><span>${escHtml(kind)}</span><span>·</span><span>${Math.round(cur.durationMs / 1000)}s</span>${cur.media?.authorHandle ? `<span>·</span><span>@${escHtml(cur.media.authorHandle)}</span>` : ''}</div>
+      <div class="al-now-track"><div class="al-now-fill"></div></div>`;
+    renderAlertNowProgress();
+  }
+
+  $('alUpNextCount').textContent = String(q.pendingCount);
+  $('alUpNextList').innerHTML = q.pending.length
+    ? q.pending.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-remove="${escHtml(it.itemId)}" aria-label="Remove ${escHtml(it.gifterName)} from queue">Remove</button>` })).join('')
+    : '<div class="al-empty">Nothing queued.</div>';
+  $('alRecentList').innerHTML = q.recent.length
+    ? q.recent.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-replay="${escHtml(it.itemId)}" aria-label="Replay alert from ${escHtml(it.gifterName)}">Replay</button>` })).join('')
+    : '<div class="al-empty">No alerts played yet.</div>';
+}
+
+function renderObsAlertsPanel() {
+  if ($('obsAlertsUrlBox')) $('obsAlertsUrlBox').textContent = buildAlertsObsUrl('/source/alerts', !obsAlertsRevealed);
+  if ($('obsAlertsRevealBtn')) $('obsAlertsRevealBtn').textContent = obsAlertsRevealed ? 'Hide URL' : 'Show Full URL';
+  if ($('obsMediaUrlBox')) $('obsMediaUrlBox').textContent = buildAlertsObsUrl('/source/mediashare', true);
+  ensurePreviewFrame('obsAlertsPreviewFrame');
+}
+
+async function loadAlerts() {
+  const [c, q] = await Promise.all([api('/api/alerts/config'), api('/api/alerts/queue')]);
+  if (c.ok && c.data) alertsCfg = c.data;
+  if (q.ok && q.data) ingestAlertsQueue(q.data);
+  renderAlertControls();
+  renderAlertsQueue();
+  postAlertPreview();
+}
+
+function ingestAlertsQueue(q) {
+  if (!q) return;
+  if (q.serverNowMs) alertsQOffsetMs = q.serverNowMs - Date.now();
+  alertsQ = q;
+}
+
+async function alertControl(action, itemId = null) {
+  const r = await api('/api/alerts/control', { method: 'POST', body: itemId ? { action, itemId } : { action } });
+  if (r.ok && r.data?.snapshot) { ingestAlertsQueue(r.data.snapshot); renderAlertsQueue(); }
+  else if (!r.ok) showToast('Nothing to do right now');
+}
+
+async function sendAlertTest(kind) {
+  const url = ($('alTestUrlIn')?.value || '').trim();
+  const body = kind === 'alert' ? { kind: 'alert' } : (url ? { kind: 'media', mediaUrl: url } : { kind: 'x_image' });
+  const r = await api('/api/alerts/test', { method: 'POST', body });
+  if (r.ok) showToast(kind === 'alert' ? 'Test alert queued' : `Test media queued${r.data?.mediaDetected ? ` (${MEDIA_KIND_LABEL[r.data.mediaDetected] || r.data.mediaDetected})` : ''}`);
+  else showToast(r.data?.reason === 'alerts_disabled' ? 'Alert pop-ups are turned off' : 'Could not queue test alert');
+}
+
+function bindAlertsEvents() {
+  document.querySelectorAll('[data-alert-tab]').forEach((b) => b.addEventListener('click', () => switchAlertTab(b.dataset.alertTab)));
+  document.querySelectorAll('[data-al]').forEach((el) => {
+    el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'color' ? 'change' : 'input', () => {
+      const key = el.dataset.al;
+      const val = readAlertField(el);
+      if (val === undefined) return;
+      const patch = { [key]: val };
+      if (key === 'themePreset' && ALERT_PRESET_COLORS[val]) {
+        Object.assign(patch, ALERT_PRESET_COLORS[val]);
+        if (val === 'frameless') patch.opacity = 0;
+        else if (Number(alertsCfg?.alert?.opacity) === 0) patch.opacity = 92;
+      }
+      if (alertsCfg) Object.assign(alertsCfg.alert, patch);
+      if (key === 'themePreset') renderAlertControls();
+      postAlertPreview({ animate: key === 'animationIn' || key === 'animationDurationMs' });
+      scheduleAlertSave('alert', patch);
+    });
+  });
+  document.querySelectorAll('[data-ms]').forEach((el) => {
+    el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+      const val = readAlertField(el);
+      if (val === undefined) return;
+      if (alertsCfg) alertsCfg.mediashare[el.dataset.ms] = val;
+      scheduleAlertSave('mediashare', { [el.dataset.ms]: val });
+      renderAlertsQueue();
+    });
+  });
+  document.querySelectorAll('.al-src-table [data-src-field]').forEach((el) => {
+    el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => {
+      const val = readAlertField(el);
+      if (val === undefined) return;
+      const src = el.closest('tr').dataset.src;
+      if (alertsCfg?.mediashare?.sources?.[src]) alertsCfg.mediashare.sources[src][el.dataset.srcField] = val;
+      scheduleAlertSave('mediashare', { sources: { [src]: { [el.dataset.srcField]: val } } });
+      if (el.type === 'checkbox') renderAlertsQueue();
+    });
+  });
+  $('alPreviewAnimBtn').addEventListener('click', () => postAlertPreview({ replay: true }));
+  window.addEventListener('message', (ev) => {
+    if (ev.origin === window.location.origin && ev.data?.type === 'alerts-preview-ready') postAlertPreview({ animate: true });
+  });
+  $('alPauseBtn').addEventListener('click', () => alertControl(alertsQ?.paused ? 'resume' : 'pause'));
+  $('alSkipBtn').addEventListener('click', () => alertControl('skip'));
+  $('alMuteBtn').addEventListener('click', () => alertControl(alertsQ?.muted ? 'unmute' : 'mute'));
+  $('alClearBtn').addEventListener('click', () => alertControl('clear'));
+  $('alUpNextList').addEventListener('click', (e) => { const b = e.target.closest('[data-al-remove]'); if (b) alertControl('skip', b.dataset.alRemove); });
+  $('alRecentList').addEventListener('click', (e) => { const b = e.target.closest('[data-al-replay]'); if (b) { alertControl('replay', b.dataset.alReplay); showToast('Replay queued'); } });
+  $('alTestAlertBtn').addEventListener('click', () => sendAlertTest('alert'));
+  $('alTestMediaBtn').addEventListener('click', () => sendAlertTest('media'));
+  $('obsAlertsTestBtn').addEventListener('click', () => sendAlertTest('alert'));
+  $('obsAlertsTestMediaBtn').addEventListener('click', () => sendAlertTest('media'));
+  $('alCopyObsBtn').addEventListener('click', () => copyText(buildAlertsObsUrl('/source/alerts', false), 'Alerts OBS URL copied'));
+  $('alOpenObsBtn').addEventListener('click', () => { switchView('overlay'); switchObsTab('alerts'); });
+  $('obsAlertsCopyBtn').addEventListener('click', () => copyText(buildAlertsObsUrl('/source/alerts', false), 'Alerts OBS URL copied'));
+  $('obsAlertsRevealBtn').addEventListener('click', () => { obsAlertsRevealed = !obsAlertsRevealed; renderObsAlertsPanel(); });
+  $('obsMediaCopyBtn').addEventListener('click', () => copyText(buildAlertsObsUrl('/source/mediashare', false), 'Media-only OBS URL copied'));
+  $('obsTextOnlyCopyBtn').addEventListener('click', () => copyText(buildAlertsObsUrl('/source/alerts', false, '&media=0'), 'Text-only alerts URL copied'));
+  $('alYtdlpBtn').addEventListener('click', async () => {
+    $('alYtdlpBtn').disabled = true;
+    $('alYtdlpBtn').textContent = 'Installing…';
+    const r = await api('/api/media/ytdlp/install', { method: 'POST' });
+    showToast(r.ok ? 'yt-dlp installed. TikTok and IG Reels are ready.' : `yt-dlp install failed${r.data?.lastError ? `: ${r.data.lastError}` : ''}`);
+    loadAlerts();
+  });
+  $('alSoundUploadBtn').addEventListener('click', () => $('alSoundFile').click());
+  $('alSoundFile').addEventListener('change', () => {
+    const file = $('alSoundFile').files?.[0];
+    $('alSoundFile').value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { showToast('Sound must be 2 MB or smaller'); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const r = await api('/api/alerts/sound', { method: 'POST', body: { dataBase64: String(reader.result || '') } });
+      if (r.ok && r.data) { alertsCfg = { alert: r.data.alert, mediashare: r.data.mediashare }; renderAlertControls(); showToast('Custom alert sound saved'); }
+      else showToast(r.data?.error === 'unsupported_audio_format' ? 'Use an .mp3, .wav or .ogg file' : 'Could not save sound');
+    };
+    reader.readAsDataURL(file);
+  });
+  $('alSoundResetBtn').addEventListener('click', async () => {
+    const r = await api('/api/alerts/sound', { method: 'DELETE' });
+    if (r.ok && r.data) { alertsCfg = { alert: r.data.alert, mediashare: r.data.mediashare }; renderAlertControls(); showToast('Back to the built-in chime'); }
+  });
+  $('plRefreshBtn').addEventListener('click', loadPayloadLogs);
+  $('plProvSel').addEventListener('change', loadPayloadLogs);
+  $('plClearBtn').addEventListener('click', async () => {
+    await api('/api/integrations/payload-logs', { method: 'DELETE' });
+    loadPayloadLogs();
+  });
+  if (!alertNowTicker) alertNowTicker = setInterval(renderAlertNowProgress, 250);
+}
+
+async function loadPayloadLogs() {
+  const prov = $('plProvSel').value;
+  const r = await api(`/api/integrations/payload-logs?limit=50${prov ? `&provider=${encodeURIComponent(prov)}` : ''}`);
+  if (!r.ok) return;
+  const logs = r.data.logs || [];
+  const sel = $('plProvSel');
+  const known = new Set([...sel.options].map((o) => o.value));
+  for (const id of [...(bootData?.platforms || []).map((p) => p.id), ...logs.map((l) => l.provider)]) {
+    if (id && !known.has(id)) { sel.append(new Option(id, id)); known.add(id); }
+  }
+  $('plList').innerHTML = logs.length
+    ? logs.map((l) => `<details class="pl-row">
+        <summary>
+          <span class="pl-time">${escHtml(new Date(l.receivedAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</span>
+          <span><strong>${escHtml(l.provider)}</strong> <span class="helper-text" style="display:inline;">· ${escHtml(l.transport)}${l.error ? ` · ${escHtml(l.error)}` : ''}</span></span>
+          ${l.mediaDetected ? `<span class="pill pill-accent">${escHtml(MEDIA_KIND_LABEL[l.mediaDetected] || l.mediaDetected)}</span>` : '<span></span>'}
+          <span class="pill ${l.ok ? 'pill-ok' : 'pill-danger'}">${l.ok ? 'OK' : 'Rejected'}</span>
+        </summary>
+        <pre>${escHtml(JSON.stringify({ headers: l.headers, payload: l.payload }, null, 2))}</pre>
+      </details>`).join('')
+    : '<div class="al-empty">No payloads yet. Send a test from Event Simulator or wait for a live donation.</div>';
+}
+
 // -------------------------------------------------- Intro Launch ------------
 
 async function boot() {
   initDesktopTitlebar();
   bindAllEvents();
+  bindAlertsEvents();
   const startAt = performance.now();
 
   const res = await api('/api/app/bootstrap');

@@ -308,6 +308,10 @@
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><circle cx="9" cy="9" r="3.4"/><circle cx="9" cy="9" r="1" fill="currentColor"/></svg>
             <span class="nav-label" data-i18n="nav.goals">Goals &amp; Milestones</span>
           </button>
+          <button type="button" id="nav-alerts" class="nav-btn" role="tab" aria-selected="false" data-view="alerts" title="Alerts &amp; Mediashare">
+            <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5V8.3a4.5 4.5 0 0 1 9 0v4.2l1.3 1.5H3.2z"/><path d="M7.4 15.6a1.8 1.8 0 0 0 3.2 0"/></svg>
+            <span class="nav-label" data-i18n="nav.alerts">Alerts &amp; Mediashare</span>
+          </button>
         </div>
 
         <div class="sidebar-group">
@@ -764,6 +768,251 @@
       </div>
     </section>
 
+    <!-- ═══════════════ VIEW 2C: ALERTS & MEDIASHARE ═══════════════ -->
+    <section class="view" id="view-alerts" role="tabpanel" aria-labelledby="nav-alerts">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title" data-i18n="nav.alerts">Alerts &amp; Mediashare</h1>
+          <p class="view-sub">Donation pop-ups for every platform, plus X, YouTube, TikTok and Instagram media in one live queue.</p>
+        </div>
+        <div class="segmented" role="tablist" aria-label="Alerts sections">
+          <button type="button" class="seg-btn active" data-alert-tab="queue">Live Queue</button>
+          <button type="button" class="seg-btn" data-alert-tab="popup">Alert Pop-Up</button>
+          <button type="button" class="seg-btn" data-alert-tab="media">Mediashare Rules</button>
+        </div>
+      </div>
+
+      <div class="fin-scope-bar">
+        <div class="btn-row">
+          <span id="alQueuePill" class="pill pill-ok">Active · 0 queued</span>
+          <span id="alYtdlpPill" class="pill" hidden>yt-dlp not installed</span>
+        </div>
+        <div class="btn-row">
+          <button id="alTestAlertBtn" type="button" class="btn btn-pill btn-sm">Test Alert</button>
+          <button id="alTestMediaBtn" type="button" class="btn btn-pill btn-sm">Test X Media</button>
+          <button id="alCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy OBS URL</button>
+          <button id="alOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm">OBS Studio →</button>
+        </div>
+      </div>
+
+      <!-- Tab 1: Live Queue -->
+      <div id="alertPanelQueue" class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Now Playing</h2>
+            <span id="alNowState" class="pill">Idle</span>
+          </div>
+          <div id="alNowCard" class="al-now">
+            <div class="al-now-empty">Waiting for the next donation…</div>
+          </div>
+          <div class="btn-row" style="margin-top:12px;">
+            <button id="alPauseBtn" type="button" class="btn btn-dark btn-pill btn-sm">Pause</button>
+            <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm">Skip</button>
+            <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm">Mute</button>
+            <button id="alClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear Queue</button>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Up Next</h2>
+            <span id="alUpNextCount" class="pill pill-accent">0</span>
+          </div>
+          <div id="alUpNextList" class="stack-sm"></div>
+          <hr class="hairline">
+          <p class="section-kicker">Recent Alerts</p>
+          <div id="alRecentList" class="stack-sm"></div>
+        </section>
+      </div>
+
+      <!-- Tab 2: Alert Pop-Up -->
+      <div id="alertPanelPopup" hidden>
+        <section class="goal-hero" aria-label="Live alert preview">
+          <div class="goal-hero-head">
+            <div class="btn-row">
+              <span class="goal-hero-kicker">LIVE ALERT PREVIEW</span>
+              <button id="alPreviewAnimBtn" type="button" class="pill al-pill-btn">Preview In / Out Animation</button>
+            </div>
+            <span id="alSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <iframe id="alPreviewFrame" class="al-preview-frame" title="Alert pop-up preview" tabindex="-1"></iframe>
+        </section>
+        <div class="grid-2">
+          <section class="card">
+            <div class="card-head"><h2 class="card-title">Content &amp; Filters</h2></div>
+            <div class="stack-sm">
+              <label class="toggle-row"><span>Enable Alert Pop-Ups</span><input id="alEnabled" type="checkbox" data-al="enabled"></label>
+              <div class="row-2">
+                <label class="field"><span id="alMinAmountLbl">Minimum Alert Amount</span><input id="alMinAmount" type="number" min="0" step="any" data-al="minAmount"></label>
+                <label class="field">Alert Duration (Text Only, sec)<input id="alTextDur" type="number" min="3" max="60" step="1" data-al="textOnlyDurationSec"></label>
+              </div>
+              <label class="field">Support Text Template<input id="alTemplate" type="text" maxlength="160" data-al="supportTemplate" placeholder="{sender} donated {amount}"></label>
+              <p class="helper-text">Placeholders: <code>{sender}</code>, <code>{amount}</code>, <code>{platform}</code>. Media links are removed from the message automatically.</p>
+              <hr class="hairline">
+              <p class="section-kicker">Display</p>
+              <label class="toggle-row"><span>Show Platform Badge</span><input type="checkbox" data-al="showPlatformBadge"></label>
+              <label class="toggle-row"><span>Show Timestamp</span><input type="checkbox" data-al="showTimestamp"></label>
+              <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input type="checkbox" data-al="showCurrencyCode"></label>
+              <label id="alPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Equivalent</span><input type="checkbox" data-al="showPayoutEquivalent"></label>
+            </div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2 class="card-title">Animations, Sound &amp; Layout</h2></div>
+            <div class="stack-sm">
+              <div class="row-2">
+                <label class="field">Animation In
+                  <select data-al="animationIn">
+                    <option value="slide-up">Slide Up</option><option value="slide-down">Slide Down</option>
+                    <option value="slide-left">Slide Left</option><option value="slide-right">Slide Right</option>
+                    <option value="fade">Fade</option><option value="spring-pop">Spring Pop</option><option value="zoom-in">Zoom In</option>
+                  </select>
+                </label>
+                <label class="field">Animation Out
+                  <select data-al="animationOut">
+                    <option value="fade">Fade</option><option value="slide-down">Slide Down</option><option value="slide-up">Slide Up</option>
+                    <option value="slide-left">Slide Left</option><option value="slide-right">Slide Right</option><option value="zoom-out">Zoom Out</option>
+                  </select>
+                </label>
+              </div>
+              <div class="row-2">
+                <label class="field">Animation Speed (ms)<input type="number" min="180" max="900" step="10" data-al="animationDurationMs"></label>
+                <label class="field">Position
+                  <select data-al="position">
+                    <option value="top-center">Top Center</option><option value="bottom-center">Bottom Center</option>
+                    <option value="top-left">Top Left</option><option value="top-right">Top Right</option>
+                    <option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option><option value="center">Center</option>
+                  </select>
+                </label>
+              </div>
+              <hr class="hairline">
+              <p class="section-kicker">Notification Sound</p>
+              <label class="toggle-row"><span>Play Sound</span><input type="checkbox" data-al="soundEnabled"></label>
+              <div class="btn-row" style="justify-content:space-between;width:100%;">
+                <span id="alSoundName" class="helper-text">Built-in Chime</span>
+                <div class="btn-row">
+                  <button id="alSoundUploadBtn" type="button" class="btn btn-pill btn-sm">Upload .mp3 / .wav</button>
+                  <button id="alSoundResetBtn" type="button" class="btn btn-pill btn-sm" hidden>Reset</button>
+                  <input id="alSoundFile" type="file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg" hidden aria-label="Upload custom alert sound">
+                </div>
+              </div>
+              <label class="field">Volume (%)<input type="range" min="0" max="100" step="1" data-al="soundVolume" aria-label="Alert sound volume"></label>
+              <hr class="hairline">
+              <p class="section-kicker">Style</p>
+              <div class="row-2">
+                <label class="field">Style Preset
+                  <select id="alTheme" data-al="themePreset">
+                    <option value="midnight">Obsidian Glass (Matches Timer Overlay)</option>
+                    <option value="frameless">Minimal Frameless</option>
+                    <option value="emerald">Emerald Glow</option>
+                    <option value="crimson">Crimson Pulse</option>
+                    <option value="indigo">Royal Indigo</option>
+                  </select>
+                </label>
+                <label class="field">Background
+                  <select data-al="bgMode"><option value="transparent">Transparent</option><option value="dark">Dark</option><option value="chroma">Chroma Green</option></select>
+                </label>
+              </div>
+              <div class="row-3">
+                <label class="field">Card Color<input type="color" data-al="cardBg" class="al-color"></label>
+                <label class="field">Accent<input type="color" data-al="accentColor" class="al-color"></label>
+                <label class="field">Text<input type="color" data-al="textColor" class="al-color"></label>
+              </div>
+              <div class="row-2">
+                <label class="field">Card Opacity (%)<input type="number" min="0" max="100" step="1" data-al="opacity"></label>
+                <label class="field">Card Width (px)<input type="number" min="340" max="840" step="10" data-al="widthPx"></label>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Tab 3: Mediashare Rules -->
+      <div id="alertPanelMedia" class="stack-sm" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Mediashare Settings &amp; yt-dlp Engine</h2>
+            <span id="alMsSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <div class="grid-2 al-ms-grid">
+            <div class="stack-sm">
+              <label class="toggle-row"><span>Enable Mediashare</span><input type="checkbox" data-ms="enabled"></label>
+              <label class="toggle-row"><span>Play Highest Amount First</span><input type="checkbox" data-ms="playHighestFirst"></label>
+              <label class="toggle-row"><span>Block NSFW / Sensitive Media</span><input type="checkbox" data-ms="blockNsfw"></label>
+              <label class="toggle-row"><span>Show Remaining Progress Bar</span><input type="checkbox" data-ms="showMediaProgressBar"></label>
+            </div>
+            <div class="stack-sm">
+              <label class="field">Fallback Duration (s)<input type="number" min="3" max="30" step="1" data-ms="fallbackDurationSec"></label>
+              <p class="helper-text">Used when a link cannot be played, so the donation still shows as a clean text alert.</p>
+              <div class="check-row" style="cursor:default;">
+                <span class="check-left"><span id="alYtdlpDot" class="check-dot off"></span>TikTok &amp; IG Reels Resolver (yt-dlp)</span>
+                <button id="alYtdlpBtn" type="button" class="btn btn-primary btn-pill btn-sm">Install yt-dlp</button>
+              </div>
+              <label class="field">Test Media URL (optional)<input id="alTestUrlIn" type="url" placeholder="https://x.com/user/status/... (any X, YouTube, TikTok or IG link)"></label>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Sources &amp; Duration Pricing</h2>
+            <span id="alPriceCurPill" class="pill">USD</span>
+          </div>
+          <div class="al-src-wrap">
+            <table class="data-table al-src-table">
+              <thead>
+                <tr><th scope="col">Source</th><th scope="col">On</th><th scope="col">Min Amount</th><th scope="col">Price / sec</th><th scope="col">Max Video (s)</th><th scope="col">Image (s)</th><th scope="col">Volume %</th></tr>
+              </thead>
+              <tbody>
+                <tr data-src="x">
+                  <th scope="row"><strong>X (Twitter) Video &amp; Photos</strong><span class="al-src-note">Multi-photo posts auto-transition smoothly</span></th>
+                  <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable X (Twitter) Video &amp; Photos"></label></td>
+                  <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="X (Twitter) Video &amp; Photos minimum amount"></td>
+                  <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="X (Twitter) Video &amp; Photos price per second"></td>
+                  <td><input type="number" min="1" max="600" step="1" data-src-field="maxDurationSec" aria-label="X (Twitter) Video &amp; Photos max video seconds"></td>
+                  <td><input type="number" min="3" max="60" step="1" data-src-field="imageDurationSec" aria-label="X (Twitter) Video &amp; Photos image duration seconds"></td>
+                  <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="X (Twitter) Video &amp; Photos volume percent"></td>
+                </tr>
+                <tr data-src="youtube">
+                  <th scope="row"><strong>YouTube &amp; Shorts</strong></th>
+                  <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable YouTube &amp; Shorts"></label></td>
+                  <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="YouTube &amp; Shorts minimum amount"></td>
+                  <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="YouTube &amp; Shorts price per second"></td>
+                  <td><input type="number" min="1" max="600" step="1" data-src-field="maxDurationSec" aria-label="YouTube &amp; Shorts max video seconds"></td>
+                  <td class="al-na">-</td>
+                  <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="YouTube &amp; Shorts volume percent"></td>
+                </tr>
+                <tr data-src="tiktok">
+                  <th scope="row"><strong>TikTok</strong><span class="al-src-note">Needs yt-dlp</span></th>
+                  <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable TikTok"></label></td>
+                  <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="TikTok minimum amount"></td>
+                  <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="TikTok price per second"></td>
+                  <td><input type="number" min="1" max="600" step="1" data-src-field="maxDurationSec" aria-label="TikTok max video seconds"></td>
+                  <td class="al-na">-</td>
+                  <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="TikTok volume percent"></td>
+                </tr>
+                <tr data-src="instagram">
+                  <th scope="row"><strong>Instagram Reels</strong><span class="al-src-note">Needs yt-dlp</span></th>
+                  <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable Instagram Reels"></label></td>
+                  <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="Instagram Reels minimum amount"></td>
+                  <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="Instagram Reels price per second"></td>
+                  <td><input type="number" min="1" max="600" step="1" data-src-field="maxDurationSec" aria-label="Instagram Reels max video seconds"></td>
+                  <td class="al-na">-</td>
+                  <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="Instagram Reels volume percent"></td>
+                </tr>
+                <tr data-src="image">
+                  <th scope="row"><strong>Direct Image / GIF</strong><span class="al-src-note">HTTPS links only</span></th>
+                  <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable Direct Image / GIF"></label></td>
+                  <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="Direct Image / GIF minimum amount"></td>
+                  <td class="al-na">-</td><td class="al-na">-</td>
+                  <td><input type="number" min="3" max="60" step="1" data-src-field="imageDurationSec" aria-label="Direct Image / GIF image duration seconds"></td>
+                  <td class="al-na">-</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="helper-text" style="margin-top:8px;">Video length = amount ÷ price per second, clamped to the max and to the real clip length (price 0 = always max). Photos and GIFs always use their fixed duration. Below the minimum, the donation plays as a normal text alert.</p>
+        </section>
+      </div>
+    </section>
+
     <!-- ═══════════════ VIEW 3: DONATIONS ═══════════════ -->
     <section class="view" id="view-donations" role="tabpanel" aria-labelledby="nav-donations">
       <div class="view-head">
@@ -1044,6 +1293,7 @@
           <button type="button" class="seg-btn active" data-obs-tab="timer">Timer Overlay <span id="obsDotTimer" class="obs-live-dot" hidden></span></button>
           <button type="button" class="seg-btn" data-obs-tab="goal">Donation Goal <span id="obsDotGoal" class="obs-live-dot" hidden></span></button>
           <button type="button" class="seg-btn" data-obs-tab="milestones">Milestone Board <span id="obsDotMilestones" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="alerts">Alerts &amp; Media <span id="obsDotAlerts" class="obs-live-dot" hidden></span></button>
           <button type="button" class="seg-btn" data-obs-tab="dock">OBS Control Dock <span id="obsDotDock" class="obs-live-dot" hidden></span></button>
         </div>
       </div>
@@ -1242,6 +1492,58 @@
         </section>
       </div>
 
+      <!-- OBS Panel 5: Alerts & Mediashare -->
+      <div id="obsPanelAlerts" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Alert Pop-Up + Mediashare Preview</h2>
+            <button type="button" class="btn btn-link btn-sm" data-goto="alerts">Edit Alerts →</button>
+          </div>
+          <div class="obs-stage al-obs-stage" data-bg="transparent">
+            <iframe id="obsAlertsPreviewFrame" class="al-preview-frame is-obs" title="OBS alert overlay preview" tabindex="-1"></iframe>
+          </div>
+          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
+            <p class="section-kicker" style="margin:0;">Unified Browser Source URL (Recommended)</p>
+            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>640 × 520 px</strong></span>
+          </div>
+          <div id="obsAlertsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button id="obsAlertsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Alerts URL</button>
+            <button id="obsAlertsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
+            <button id="obsAlertsTestBtn" type="button" class="btn btn-pill btn-sm">Test Alert</button>
+            <button id="obsAlertsTestMediaBtn" type="button" class="btn btn-pill btn-sm">Test X Media</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>How to add in OBS Studio:</strong>
+            <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong> → name it <em>Alerts</em>.</div>
+            <div>2. Paste the URL above, set Width <code>640</code>, Height <code>520</code>, and tick <strong>Control audio via OBS</strong>.</div>
+            <div>3. Click <strong>OK</strong>. One source plays every alert and shared clip in order.</div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Split Media Layer (Optional)</h2>
+            <span class="pill">Advanced</span>
+          </div>
+          <p class="helper-text" style="margin-bottom:10px;">Want shared clips in a different spot from the text pop-up? Add this media-only source and switch the Unified source to text only. Both stay synced to the same queue.</p>
+          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
+            <p class="section-kicker" style="margin:0;">Media-Only URL</p>
+            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>800 × 500 px</strong></span>
+          </div>
+          <div id="obsMediaUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button id="obsMediaCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Media URL</button>
+            <button id="obsTextOnlyCopyBtn" type="button" class="btn btn-pill btn-sm">Copy Text-Only Alerts URL</button>
+          </div>
+          <div class="stack-sm">
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Every Platform</span><span class="check-right">All 15 donation platforms plus manual gifts</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>X Video &amp; Photos</span><span class="check-right">No API key, cached locally</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>YouTube &amp; Shorts</span><span class="check-right">Official player with start time</span></div>
+            <div class="check-row" style="cursor:default;"><span class="check-left"><span id="obsYtdlpDot" class="check-dot warn"></span>TikTok &amp; IG Reels</span><span id="obsYtdlpTxt" class="check-right">Install yt-dlp in Mediashare Rules</span></div>
+          </div>
+        </section>
+      </div>
+
       <!-- OBS Panel 4: Native OBS Custom Browser Dock -->
       <div id="obsPanelDock" class="grid-2" hidden>
         <section class="card">
@@ -1287,6 +1589,7 @@
           <button type="button" class="seg-btn active" data-integ-tab="sockets" data-i18n="integ.tabSockets">Live Sockets (Local)</button>
           <button type="button" class="seg-btn" data-integ-tab="webhooks" data-i18n="integ.tabWebhooks">Webhooks &amp; Tunnel</button>
           <button type="button" class="seg-btn" data-integ-tab="test" data-i18n="integ.tabTest">Event Simulator</button>
+          <button type="button" class="seg-btn" data-integ-tab="payloads">Payload Inspector</button>
         </div>
       </div>
 
@@ -1358,6 +1661,23 @@
             </div>
             <button id="simWhBtn" type="button" class="btn btn-primary btn-pill btn-full">Send Signed Test Webhook</button>
           </div>
+        </section>
+      </div>
+
+      <div id="integPanelPayloads" class="stack-sm" hidden>
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Raw Payload Inspector</h2>
+              <p class="helper-text" style="margin:2px 0 0;">The last 50 incoming events exactly as each platform sent them. Tokens, signatures and cookies are removed before saving.</p>
+            </div>
+            <div class="btn-row">
+              <select id="plProvSel" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Filter payloads by platform"><option value="">All Platforms</option></select>
+              <button id="plRefreshBtn" type="button" class="btn btn-pill btn-sm">Refresh</button>
+              <button id="plClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear</button>
+            </div>
+          </div>
+          <div id="plList" class="stack-sm"></div>
         </section>
       </div>
     </section>

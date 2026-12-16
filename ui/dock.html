@@ -43,6 +43,22 @@
     </div>
   </section>
 
+  <section class="dock-card" aria-label="Alerts &amp; Media">
+    <div class="dock-card-head">
+      <span class="dock-kicker">Alerts &amp; Media</span>
+      <span id="dockAlertPill" class="dock-pill">Idle</span>
+    </div>
+    <div class="dock-row">
+      <strong id="dockAlertNow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Idle</strong>
+      <span id="dockAlertQueued" class="dock-mono">0 queued</span>
+    </div>
+    <div class="dock-btn-grid dock-alert-btns">
+      <button id="dockAlertPauseBtn" type="button" class="dock-btn">Pause</button>
+      <button id="dockAlertSkipBtn" type="button" class="dock-btn">Skip</button>
+      <button id="dockAlertMuteBtn" type="button" class="dock-btn">Mute</button>
+    </div>
+  </section>
+
   <section class="dock-card" aria-label="Latest Activity">
     <div class="dock-card-head">
       <span class="dock-kicker">Latest Gifts</span>
@@ -86,6 +102,7 @@ let selectedGoalId = goals[0]?.goalId || '';
 let recentDonations = Array.isArray(init.recentDonations) ? init.recentDonations : [];
 let baseCurrency = init.profile?.baseCurrency || 'USD';
 let knownAppVersion = null;
+let alerts = init.alerts || null;
 
 if (init.profile?.name) document.getElementById('dockProfName').textContent = init.profile.name;
 
@@ -189,9 +206,31 @@ document.getElementById('dockGoalAddBtn').addEventListener('click', async () => 
   inp.value = '';
 });
 
+function renderAlerts() {
+  const q = alerts || { paused: false, muted: false, current: null, pendingCount: 0 };
+  const pill = document.getElementById('dockAlertPill');
+  pill.textContent = q.paused ? 'PAUSED' : (q.current ? 'LIVE' : 'IDLE');
+  pill.classList.toggle('is-rush', Boolean(q.paused));
+  const cur = q.current;
+  const media = cur && cur.media ? ` · ${cur.media.kind === 'images' ? 'Photos' : (cur.media.kind === 'youtube' ? 'YouTube' : 'Video')}` : '';
+  document.getElementById('dockAlertNow').textContent = cur ? `${cur.gifterName}${media}` : 'Idle';
+  document.getElementById('dockAlertQueued').textContent = `${q.pendingCount || 0} queued`;
+  document.getElementById('dockAlertPauseBtn').textContent = q.paused ? 'Resume' : 'Pause';
+  document.getElementById('dockAlertMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
+  document.getElementById('dockAlertSkipBtn').disabled = !cur;
+}
+async function alertControl(action) {
+  const res = await postApi('/api/alerts/control', { action });
+  if (res?.snapshot) { alerts = res.snapshot; renderAlerts(); }
+}
+document.getElementById('dockAlertPauseBtn').addEventListener('click', () => alertControl(alerts?.paused ? 'resume' : 'pause'));
+document.getElementById('dockAlertSkipBtn').addEventListener('click', () => alertControl('skip'));
+document.getElementById('dockAlertMuteBtn').addEventListener('click', () => alertControl(alerts?.muted ? 'unmute' : 'mute'));
+
 renderOverlayControls();
 renderGoals();
 renderFeed();
+renderAlerts();
 
 const streamQs = new URLSearchParams(scopeQs);
 streamQs.set('role', 'obs');
@@ -216,6 +255,7 @@ const link = createTimerLink({
     if (Array.isArray(payload?.goals)) { goals = payload.goals; renderGoals(); }
   },
   onActivity: () => refreshFeed(),
+  onAlerts: (q) => { alerts = q; renderAlerts(); },
 });
 link.start();
 

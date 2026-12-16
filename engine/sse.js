@@ -35,7 +35,7 @@ export function broadcast(snapshot, opts = {}) {
 export function clientStats() {
   let panel = 0;
   let obs = 0;
-  const byWidget = { timer: 0, goal: 0, milestones: 0, dock: 0 };
+  const byWidget = { timer: 0, goal: 0, milestones: 0, alerts: 0, mediashare: 0, dock: 0 };
   for (const meta of clients.values()) {
     if (meta.role === 'obs') {
       obs += 1;

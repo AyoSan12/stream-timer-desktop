@@ -20,6 +20,14 @@ import {
   computeGoalProgress,
   formatGoalAmount,
 } from '../engine/goals.js';
+import { detectMediaUrl, detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback } from '../engine/media-url.js';
+import {
+  ALERT_ANIMATIONS_IN, ALERT_ANIMATIONS_OUT, PLATFORM_META_DISPLAY, platformDisplay, niceRoundedAmount,
+  buildDefaultAlertConfig, buildDefaultMediashareConfig, sanitizeAlertConfig, sanitizeMediashareConfig, formatAlertSupportLine,
+} from '../engine/alerts-defaults.js';
+import { redactPayload, redactHeaders } from '../engine/payload-log.js';
+import { validateYtdlpUrl } from '../engine/ytdlp.js';
+import { isPrivateAddress } from '../engine/media-resolver.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const cases = [];
@@ -451,6 +459,73 @@ cases.push({
     eq(mAll.progress.pct, 100, 'pct capped at 100');
 
     return { unlockedAll: mAll.progress.unlockedCount, idrSample: formatGoalAmount(2500, 'IDR', { showCurrencyCode: true }) };
+  },
+});
+
+cases.push({
+  id: 'M10-alerts-mediashare-url-pricing-and-sanitizer',
+  fn() {
+    // URL detection across X / YouTube / TikTok / Instagram / direct image
+    eq(detectMediaUrl('hi https://x.com/jack/status/20?s=20 wow').canonicalId, '20', 'x.com status');
+    eq(detectMediaUrl('https://twitter.com/a/status/123').sourceType, 'x', 'twitter.com');
+    eq(detectMediaUrl('https://vxtwitter.com/a/status/9').sourceType, 'x', 'vxtwitter.com');
+    eq(detectMediaUrl('https://youtu.be/dQw4w9WgXcQ?t=45').startSec, 45, 'youtu.be ?t=45');
+    eq(detectMediaUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s').startSec, 90, 'watch 1m30s');
+    eq(detectMediaUrl('https://youtube.com/shorts/abcdefghijk').canonicalId, 'abcdefghijk', 'shorts');
+    eq(detectMediaUrl('https://www.tiktok.com/@u/video/7234567890123').canonicalId, '7234567890123', 'tiktok video');
+    eq(detectMediaUrl('https://vt.tiktok.com/ZSabc123/').canonicalId, 'short:ZSabc123', 'vt.tiktok');
+    eq(detectMediaUrl('https://www.instagram.com/reel/Cx_ab-12/').sourceType, 'instagram', 'ig reel');
+    eq(detectMediaUrl('https://instagram.com/p/ABC123/').sourceType, 'instagram', 'ig post');
+    eq(detectMediaUrl('http://example.com/a.png'), null, 'http image rejected');
+    eq(detectMediaUrl('https://example.com/a.gif?x=1').sourceType, 'image', 'https gif');
+    eq(cleanMessageUrls('watch  https://x.com/a/status/1  pls', 'https://x.com/a/status/1'), 'watch pls', 'message cleaned');
+    // Trakteer structured fields
+    const ty = detectMediaFromPayload({ media: { video: { type: '', id: 'dQw4w9WgXcQ', start: 12 } } }, 'hello');
+    eq(ty.detected.sourceType, 'youtube', 'trakteer media.video youtube');
+    eq(ty.detected.fromStructured, true, 'structured flag');
+    eq(detectMediaFromPayload({ media: { video: { type: 'tiktok', id: '7234567890123' } } }, '').detected.sourceType, 'tiktok', 'trakteer tiktok');
+    eq(detectMediaFromPayload({ media: { video: { type: 'tiktok', id: '1 --exec' } } }, '').detected, null, 'non-numeric tiktok id rejected');
+    eq(detectMediaFromPayload({ media: { gif: 'https://media.giphy.com/media/abc/giphy.gif' } }, '').detected.sourceType, 'image', 'trakteer media.gif');
+    // Pricing (IDR defaults) and fixed image duration
+    const ms = buildDefaultMediashareConfig('IDR');
+    eq(ms.sources.x.minAmount, 5000, 'IDR min 5000');
+    eq(ms.sources.x.pricePerSecond, 500, 'IDR 500 per second');
+    eq(niceRoundedAmount(1, 'USD'), 1, 'USD min 1');
+    const play = (media, kind, gross, actual) => calculateMediaPlayback({ media, mediaKind: kind, grossAmount: gross, actualDurationSec: actual, mediashareConfig: ms });
+    eq(play({ sourceType: 'x' }, 'video', 4999, 60).reason, 'below_min_amount', 'below minimum -> text alert');
+    eq(play({ sourceType: 'youtube' }, 'video', 5000, 120).durationSec, 10, '5000 / 500 = 10s');
+    eq(play({ sourceType: 'youtube' }, 'video', 1e6, 120).durationSec, 60, 'capped at maxDurationSec');
+    eq(play({ sourceType: 'x' }, 'video', 1e6, 7).durationSec, 7, 'capped at real clip length');
+    const multi = play({ sourceType: 'x', photos: [1, 2, 3, 4] }, 'images', 5000, null);
+    eq(multi.durationSec, 10, 'X photos use fixed duration');
+    eq(multi.slideIntervalMs, 2500, '4 photos auto-transition every 2.5s');
+    eq(calculateMediaPlayback({ media: { sourceType: 'x' }, grossAmount: 9e9, mediashareConfig: { ...ms, enabled: false } }).reason, 'mediashare_disabled', 'master switch');
+    // Sanitizers + registries
+    eq(ALERT_ANIMATIONS_IN.length, 7, '7 In presets');
+    eq(ALERT_ANIMATIONS_OUT.length, 6, '6 Out presets');
+    assert(Object.keys(PLATFORM_META_DISPLAY).length >= 25, '25+ platform badges');
+    eq(platformDisplay('yt-superchat').label, 'YouTube Super Chat', 'yt badge');
+    const sa = sanitizeAlertConfig({ animationIn: 'bogus', animationDurationMs: 9999, widthPx: '600', cardBg: 'red', accentColor: '#ABCDEF', position: 'center' }, buildDefaultAlertConfig());
+    eq(sa.animationIn, 'slide-up', 'invalid In falls back');
+    eq(sa.animationDurationMs, 900, 'duration clamped');
+    eq(sa.widthPx, 600, 'numeric string accepted');
+    eq(sa.cardBg, '#1d1d1f', 'invalid hex falls back');
+    eq(sa.accentColor, '#ABCDEF', 'valid hex kept');
+    const sm = sanitizeMediashareConfig({ fallbackDurationSec: 99, sources: { x: { maxDurationSec: 900, imageDurationSec: 1 }, evil: {} } }, ms);
+    eq(sm.fallbackDurationSec, 30, 'fallback clamped');
+    eq(sm.sources.x.maxDurationSec, 600, 'max 600s');
+    eq(sm.sources.x.imageDurationSec, 3, 'image min 3s');
+    eq(sm.sources.evil, undefined, 'unknown source dropped');
+    eq(formatAlertSupportLine('{sender} sent {amount} via {platform}', { sender: 'A', amount: 'IDR 5.000', platform: 'Saweria' }), 'A sent IDR 5.000 via Saweria', 'template');
+    // Security helpers
+    eq(redactPayload({ a: 1, verification_token: 'x', nested: { webhook_token: 'y' } }).nested.webhook_token, '<REDACTED>', 'nested token redacted');
+    eq(redactHeaders({ Authorization: 'Bearer z', 'User-Agent': 'u' }).authorization, '<REDACTED>', 'auth header redacted');
+    eq(validateYtdlpUrl('https://www.tiktok.com/@a/video/1'), 'https://www.tiktok.com/@a/video/1', 'tiktok allowed');
+    eq(validateYtdlpUrl('https://evil.com/x'), null, 'foreign host blocked');
+    eq(validateYtdlpUrl('http://www.tiktok.com/@a/video/1'), null, 'http blocked');
+    assert(isPrivateAddress('127.0.0.1') && isPrivateAddress('10.1.2.3') && isPrivateAddress('192.168.1.1') && isPrivateAddress('::1') && isPrivateAddress('169.254.169.254'), 'private ranges blocked');
+    assert(!isPrivateAddress('104.244.42.1'), 'public address allowed');
+    return { media: 'ok', pricing: 'ok', sanitizers: 'ok' };
   },
 });
 

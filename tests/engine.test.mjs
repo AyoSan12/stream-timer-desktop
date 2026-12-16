@@ -7,9 +7,39 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-desktop-test-'));
+
+// Mock X / CDN host for E11 (FxTwitter + VxTwitter JSON, photos and an MP4 clip).
+const mockX = http.createServer((rq, rs) => {
+  const base = `http://127.0.0.1:${mockX.address().port}`;
+  const json = (code, body) => { rs.writeHead(code, { 'content-type': 'application/json' }); rs.end(JSON.stringify(body)); };
+  const m = /^\/(fx|vx|syn)\/[^/]+\/status\/(\d+)/.exec(rq.url) || /^\/(syn)\/tweet-result\?id=(\d+)/.exec(rq.url);
+  if (rq.url.startsWith('/media/')) {
+    const isVid = rq.url.endsWith('.mp4');
+    const body = Buffer.alloc(isVid ? 65536 : 2048, isVid ? 7 : 9);
+    rs.writeHead(200, { 'content-type': isVid ? 'video/mp4' : 'image/jpeg', 'content-length': body.length });
+    return rs.end(body);
+  }
+  if (!m) return json(404, { code: 404 });
+  const [, layer, id] = m;
+  const photo = (n) => ({ type: 'photo', url: `${base}/media/p${id}-${n}.jpg` });
+  if (layer === 'fx') {
+    if (id === '100') return json(200, { code: 200, tweet: { text: 'clip', possibly_sensitive: false, author: { screen_name: 'mockvid' }, media: { all: [{ type: 'video', url: `${base}/media/clip.mp4`, width: 1280, height: 720, duration: 30, thumbnail_url: '', variants: [{ url: `${base}/media/clip.mp4`, bitrate: 2000000, content_type: 'video/mp4' }] }] } } });
+    if (id === '200') return json(200, { code: 200, tweet: { text: 'three', possibly_sensitive: false, author: { screen_name: 'mockpics' }, media: { all: [photo(1), photo(2), photo(3)] } } });
+    if (id === '300') return json(200, { code: 200, tweet: { text: 'nsfw', possibly_sensitive: true, author: { screen_name: 'nsfw' }, media: { all: [photo(1)] } } });
+    return json(500, { code: 500 });
+  }
+  if (layer === 'vx' && id === '400') {
+    return json(200, { possibly_sensitive: false, user_screen_name: 'vxmock', text: 'fallback', media_extended: [{ type: 'image', url: `${base}/media/v1.jpg` }, { type: 'image', url: `${base}/media/v2.jpg` }] });
+  }
+  return json(404, { code: 404 });
+});
+await new Promise((r) => mockX.listen(0, '127.0.0.1', r));
+const mockBase = `http://127.0.0.1:${mockX.address().port}`;
 
 async function startEngine() {
   const child = spawn(process.execPath, ['engine/main.js'], {
@@ -19,6 +49,12 @@ async function startEngine() {
       PORT: '0',
       STREAM_TIMER_DATA_DIR: tmpDir,
       FX_AUTO_FETCH: '0',
+      STREAM_TIMER_FXTWITTER_BASE: `${mockBase}/fx`,
+      STREAM_TIMER_VXTWITTER_BASE: `${mockBase}/vx`,
+      STREAM_TIMER_SYNDICATION_BASE: `${mockBase}/syn`,
+      STREAM_TIMER_MEDIA_ALLOW_LOOPBACK: '1',
+      STREAM_TIMER_YTDLP_PATH: 'none',
+      STREAM_TIMER_YT_OEMBED: '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -701,6 +737,189 @@ cases.push({
   },
 });
 
+cases.push({
+  id: 'E11-alerts-queue-x-resolver-payload-log-and-ssr',
+  async fn() {
+    // 1. Pre-v1.2.0 profile DB (no alert tables) upgrades in place: defaults seeded, data intact, zero re-onboarding
+    const { createProfileStore } = await import(pathToFileURL(path.resolve('engine/profiles.js')).href);
+    const { recordPayloadLog, readPayloadLogs } = await import(pathToFileURL(path.resolve('engine/payload-log.js')).href);
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-v111-'));
+    try {
+      const st1 = createProfileStore(legacyDir);
+      const prof = st1.createProfile({ name: 'v1.1.1 User', baseCurrency: 'IDR' });
+      const db1 = st1.openProfileDb(prof.id);
+      db1.exec('DROP TABLE alert_config; DROP TABLE alert_queue; DROP TABLE raw_payload_log;');
+      db1.prepare("UPDATE timer_overlay_config SET config_json = ? WHERE id = 1").run(JSON.stringify({ timerName: 'Kept Custom Label' }));
+      st1.closeAll();
+      const st2 = createProfileStore(legacyDir);
+      eq(st2.getAppMeta().needsOnboarding, false, 'v1.1.1 profile needs no re-onboarding');
+      const db2 = st2.openProfileDb(prof.id);
+      const ac = db2.prepare('SELECT alert_json, mediashare_json FROM alert_config WHERE id = 1').get();
+      assert(ac, 'alert_config seeded on upgrade');
+      eq(JSON.parse(ac.mediashare_json).sources.x.minAmount, 5000, 'IDR mediashare minimum scaled to 5000');
+      eq(JSON.parse(db2.prepare('SELECT config_json FROM timer_overlay_config').get().config_json).timerName, 'Kept Custom Label', 'existing customisation untouched');
+      // Payload log 50-row cap + redaction (in-process)
+      for (let i = 0; i < 60; i += 1) recordPayloadLog(db2, { provider: 'tako', payload: { i, token: 'tok-secret-xyz' }, headers: { 'x-tako-signature': 'sig-secret-xyz', 'user-agent': 'ua' } });
+      eq(db2.prepare('SELECT COUNT(*) AS n FROM raw_payload_log').get().n, 50, 'raw_payload_log capped at 50 rows');
+      const logs = readPayloadLogs(db2);
+      eq(logs[0].payload.i, 59, 'newest row first');
+      assert(!JSON.stringify(logs).includes('secret-xyz'), 'secrets never stored');
+      eq(logs[0].headers['x-tako-signature'], '<REDACTED>', 'signature header redacted');
+      st2.closeAll();
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+
+    // 2. Fresh IDR profile on the live engine
+    const mk = await req(eng.base, '/api/profiles', { method: 'POST', body: { name: 'Alerts IDR', baseCurrency: 'IDR', language: 'id' } });
+    eq(mk.status, 200, 'create IDR profile');
+    const pid = mk.data.profile.id;
+    const tok = mk.data.profile.readToken;
+    const qScoped = `profile=${encodeURIComponent(pid)}&token=${encodeURIComponent(tok)}`;
+    const cfg0 = await req(eng.base, '/api/alerts/config');
+    eq(cfg0.data.alert.animationIn, 'slide-up', 'default Animation In');
+    eq(cfg0.data.mediashare.sources.x.pricePerSecond, 500, 'IDR price/sec scaled to 500');
+    const queue = async () => (await req(eng.base, `/api/alerts/queue?${qScoped}`)).data;
+    const waitFor = async (pred, label, ms = 6000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) { const q = await queue(); if (pred(q)) return q; await new Promise((r) => setTimeout(r, 120)); }
+      throw new Error(`timeout waiting for ${label}`);
+    };
+
+    eq((await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'pause' } })).status, 200, 'pause queue');
+
+    // 3. Saweria-style message URL (X 3 photos) + Trakteer structured media.video (YouTube) with secrets
+    const man = await req(eng.base, '/api/donations/manual', { method: 'POST', body: { provider: 'saweria', gifterName: 'Budi', amount: 50000, message: 'gas https://x.com/mock/status/200 mantap' } });
+    eq(man.status, 200, 'manual saweria donation applied');
+    const integ = await req(eng.base, '/api/integrations');
+    const trakBody = { transaction_id: 'trk-media-1', supporter_name: 'Sari', supporter_message: 'yt dong', price: 80000, quantity: 1, webhook_token: 'body-secret-777', media: { video: { type: '', id: 'dQw4w9WgXcQ', start: 5 } } };
+    const trk = await req(eng.base, `/api/ingest/trakteer/${integ.data.webhookSecret}`, { method: 'POST', body: trakBody, headers: { 'x-webhook-token': 'hdr-secret-777' } });
+    eq(trk.status, 200, 'trakteer webhook accepted');
+    let q = await queue();
+    eq(q.pendingCount, 2, 'two alerts queued');
+    eq(q.pending[0].gifterName, 'Budi', 'FIFO: first donation first');
+    eq(q.pending[0].mediaSource, 'x', 'Layer B detected X link in message');
+    eq(q.pending[0].message, 'gas mantap', 'raw URL cleaned from alert message');
+    eq(q.pending[1].mediaSource, 'youtube', 'Layer A detected Trakteer media.video');
+    eq(q.pending[0].platformLabel, 'Saweria', 'platform badge label');
+
+    const pl = (await req(eng.base, '/api/integrations/payload-logs?provider=trakteer')).data.logs;
+    eq(pl[0].mediaDetected, 'youtube', 'payload log marks detected media');
+    eq(pl[0].headers['x-webhook-token'], '<REDACTED>', 'webhook header redacted');
+    eq(pl[0].payload.webhook_token, '<REDACTED>', 'body token redacted');
+    assert(!JSON.stringify(pl).includes('777'), 'no secret value persisted');
+
+    // Idempotent: same Trakteer transaction again does NOT double-enqueue
+    await req(eng.base, `/api/ingest/trakteer/${integ.data.webhookSecret}`, { method: 'POST', body: trakBody });
+    eq((await queue()).pendingCount, 2, 'duplicate webhook not re-queued');
+
+    // playHighestFirst reorders
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { playHighestFirst: true } } });
+    eq((await queue()).pending[0].gifterName, 'Sari', 'playHighestFirst puts 80000 first');
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { playHighestFirst: false } } });
+
+    // Remove the Trakteer item from Up Next
+    const sariId = (await queue()).pending.find((x) => x.gifterName === 'Sari').itemId;
+    eq((await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip', itemId: sariId } })).status, 200, 'remove pending item');
+    eq((await queue()).pendingCount, 1, 'one left after remove');
+
+    // 4. Resume: X 3-photo slideshow resolved via FxTwitter + cached locally
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'resume' } });
+    q = await waitFor((x) => x.current && x.current.gifterName === 'Budi', 'X slideshow start');
+    eq(q.current.media.kind, 'images', 'X photos resolved');
+    eq(q.current.media.photoKeys.length, 3, '3 photos pre-fetched');
+    eq(q.current.media.slideIntervalMs, 3333, 'fixed 10s split evenly across 3 slides');
+    eq(q.current.media.resolvedVia, 'fxtwitter', 'layer 1 used');
+    eq(q.current.animationIn, 'slide-up', 'current carries Animation In');
+    const imgKey = q.current.media.photoKeys[0];
+    const full = await fetch(`${eng.base}/api/media/cache/${imgKey}?${qScoped}`);
+    eq(full.status, 200, 'cache proxy 200');
+    eq(full.headers.get('accept-ranges'), 'bytes', 'accepts ranges');
+    const part = await fetch(`${eng.base}/api/media/cache/${imgKey}?${qScoped}`, { headers: { range: 'bytes=0-9' } });
+    eq(part.status, 206, 'cache proxy 206 for Range');
+    eq(part.headers.get('content-range'), 'bytes 0-9/2048', 'exact content-range');
+    eq((await fetch(`${eng.base}/api/media/cache/..%2F..%2Fregistry.json?${qScoped}`)).status, 404, 'path traversal rejected');
+
+    // 5. Skip -> recent, Replay re-queues once
+    const budiId = q.current.itemId;
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+    q = await waitFor((x) => x.recent.some((r) => r.itemId === budiId), 'skip to recent');
+    eq(q.recent.find((r) => r.itemId === budiId).status, 'skipped', 'skipped item in recent');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'pause' } });
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'replay', itemId: budiId } });
+    const dupReplay = await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'replay', itemId: budiId } });
+    eq(dupReplay.data.duplicate, true, 'second replay while queued is a no-op');
+    eq((await queue()).pendingCount, 1, 'replay queued exactly once');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'clear' } });
+    eq((await queue()).pendingCount, 0, 'clear empties Up Next');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'resume' } });
+
+    const playTest = async (body, label) => {
+      const t = await req(eng.base, `/api/alerts/test?${qScoped}`, { method: 'POST', body });
+      eq(t.status, 200, `test trigger ${label}`);
+      const got = await waitFor((x) => x.current && x.current.itemId === t.data.itemId, label);
+      await req(eng.base, `/api/alerts/ack?${qScoped}`, { method: 'POST', body: { itemId: t.data.itemId, outcome: 'done' } });
+      return got.current;
+    };
+    // 6. NSFW tweet -> text alert fallback
+    const nsfw = await playTest({ kind: 'media', mediaUrl: 'https://x.com/mock/status/300' }, 'nsfw');
+    eq(nsfw.media, null, 'NSFW media blocked');
+    eq(nsfw.note, 'nsfw_blocked', 'NSFW reason recorded');
+    // 7. FxTwitter down -> VxTwitter fallback
+    const vx = await playTest({ kind: 'media', mediaUrl: 'https://twitter.com/mock/status/400' }, 'vx fallback');
+    eq(vx.media.resolvedVia, 'vxtwitter', 'fell back to layer 2');
+    eq(vx.media.photoKeys.length, 2, 'vx photos cached');
+    // 8. X video: price/sec clamped to real clip length (25000 / 500 = 50s -> 30s clip)
+    const vid = await playTest({ kind: 'media', mediaUrl: 'https://x.com/mock/status/100' }, 'x video');
+    eq(vid.media.kind, 'video', 'X video resolved');
+    eq(vid.media.durationSec, 30, 'clamped to actual clip duration');
+    const vr = await fetch(`${eng.base}/api/media/cache/${vid.media.srcKey}?${qScoped}`, { headers: { range: 'bytes=100-' } });
+    eq(vr.status, 206, 'MP4 Range 206');
+    eq(vr.headers.get('content-type'), 'video/mp4', 'served as video/mp4');
+    // 9. TikTok without yt-dlp -> clean text fallback (donation never dropped)
+    const tt = await playTest({ kind: 'media', mediaUrl: 'https://www.tiktok.com/@a/video/7234567890123' }, 'tiktok fallback');
+    eq(tt.media, null, 'no media without yt-dlp');
+    eq(tt.note, 'ytdlp_not_installed', 'fallback reason recorded');
+    eq(tt.durationMs, 10000, 'fallbackDurationSec used');
+    eq((await queue()).ytdlp.status, 'not_installed', 'ytdlp status exposed');
+    // media_error ack swaps to text fallback
+    const ve = await req(eng.base, `/api/alerts/test?${qScoped}`, { method: 'POST', body: { kind: 'media', mediaUrl: 'https://x.com/mock/status/100' } });
+    await waitFor((x) => x.current && x.current.itemId === ve.data.itemId && x.current.media, 'video for media_error');
+    await req(eng.base, `/api/alerts/ack?${qScoped}`, { method: 'POST', body: { itemId: ve.data.itemId, outcome: 'media_error' } });
+    q = await queue();
+    eq(q.current.itemId, ve.data.itemId, 'same item keeps playing');
+    eq(q.current.media, null, 'media_error falls back to text');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+
+    // 10. Byte-1 SSR overlays
+    const ssrA = (await req(eng.base, `/source/alerts?${qScoped}`)).data.toString('utf8');
+    assert(ssrA.includes('<html lang="en" data-bg="transparent">'), '/source/alerts transparent root on byte 1');
+    assert(ssrA.includes('data-pos="top-center"'), '/source/alerts position on byte 1');
+    assert(ssrA.includes('window.__INITIAL_ALERTS__ = {'), '/source/alerts hydrates queue');
+    const ssrM = (await req(eng.base, `/source/mediashare?${qScoped}`)).data.toString('utf8');
+    assert(ssrM.includes('data-bg="transparent"') && ssrM.includes('data-pos="center"') && ssrM.includes('"mode":"mediashare"'), '/source/mediashare SSR');
+    eq((await req(eng.base, `/source/alerts?profile=${pid}&token=nope`)).status, 401, 'bad token rejected');
+
+    // 11. .stbackup round-trip keeps alert_config, drops transient queue/log rows
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { alert: { animationIn: 'zoom-in', animationOut: 'slide-left', position: 'bottom-center' } } });
+    const bk = await req(eng.base, `/api/profiles/${pid}/backup`);
+    const bundle = bk.data;
+    assert(Array.isArray(bundle.tables.alert_config) && bundle.tables.alert_config.length === 1, 'backup has alert_config');
+    assert(!bundle.tables.alert_queue && !bundle.tables.raw_payload_log, 'backup excludes transient tables');
+    const imp = await req(eng.base, '/api/profiles/import', { method: 'POST', body: bundle });
+    eq(imp.status, 200, 'import ok');
+    const impCfg = await req(eng.base, '/api/alerts/config');
+    eq(impCfg.data.alert.animationIn, 'zoom-in', 'imported Animation In');
+    eq(impCfg.data.alert.position, 'bottom-center', 'imported position');
+    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: pid } });
+
+    // 12. Clear payload inspector
+    eq((await req(eng.base, '/api/integrations/payload-logs', { method: 'DELETE' })).status, 200, 'clear logs');
+    eq((await req(eng.base, '/api/integrations/payload-logs')).data.logs.length, 0, 'logs empty');
+    return { queueVerified: true, resolverLayers: 2, ssr: true };
+  },
+});
+
 try {
   const results = await runCases(cases);
   console.log(JSON.stringify(summarize(results)));
@@ -708,6 +927,7 @@ try {
   process.exitCode = results.some((x) => x.verdict === 'fail') ? 1 : 0;
 } finally {
   eng.child.kill();
+  mockX.close();
   await new Promise((r) => setTimeout(r, 250));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

@@ -43,6 +43,12 @@ import { createTunnelManager } from './tunnel.js';
 import { createUpdateManager, APP_VERSION } from './updater.js';
 import { addClient, removeClient, broadcast, broadcastEvent, clientStats } from './sse.js';
 import { nowMs } from './clock.js';
+import { createAlertsQueue, readAlertConfig, updateAlertConfig } from './alerts-queue.js';
+import { createMediaResolver } from './media-resolver.js';
+import { createYtdlpManager } from './ytdlp.js';
+import { recordPayloadLog, readPayloadLogs, clearPayloadLogs } from './payload-log.js';
+import { detectMediaFromPayload } from './media-url.js';
+import { niceRoundedAmount, ALERT_POSITIONS } from './alerts-defaults.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(HERE, '..', 'ui');
@@ -63,7 +69,15 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
 };
+const MAX_SOUND_BYTES = 2 * 1024 * 1024;
 
 let boundPort = REQUESTED_PORT;
 
@@ -82,13 +96,13 @@ function sendJson(res, status, body, extraHeaders = {}) {
   res.end(payload);
 }
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > MAX_BODY) {
+      if (total > limit) {
         const err = new Error('request body too large');
         err.status = 413;
         reject(err);
@@ -154,6 +168,14 @@ function broadcastGoals(targetCtx = null) {
   return payload;
 }
 
+const ytdlpManager = createYtdlpManager({ dataDir: store.dataDir, logger: log });
+const mediaResolver = createMediaResolver({ dataDir: store.dataDir, ytdlp: ytdlpManager, logger: log });
+const alertsQueue = createAlertsQueue({ store, broadcastEvent, resolver: mediaResolver, ytdlp: ytdlpManager, logger: log });
+
+function mediaHint(rawPayload, message) {
+  try { return detectMediaFromPayload(rawPayload, message || '').detected?.sourceType || null; } catch { return null; }
+}
+
 function resolveScopedCtx(url, fallbackCtx) {
   if (!url.searchParams.get('profile')) return { ctx: fallbackCtx, invalidToken: false };
   const prof = resolveObsProfile(url);
@@ -164,7 +186,7 @@ function resolveScopedCtx(url, fallbackCtx) {
   };
 }
 
-function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, payload }) {
+function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, payload, rawPayload = null }) {
   const ctx = activeCtx();
   if (!ctx) return { status: 409, body: { error: 'no_active_profile' } };
   const command = { type: 'add', amountMs: creditMs };
@@ -182,7 +204,10 @@ function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, pay
   if (result.status === 200) {
     if (result.changed) broadcast(result.body, { profileId: ctx.profile.id });
     broadcastOverlayTotals(ctx);
-    if (!result.replay) broadcastGoals(ctx);
+    if (!result.replay) {
+      broadcastGoals(ctx);
+      alertsQueue.enqueue(ctx.profile.id, { eventId, provider, grossAmount, currency: ctx.profile.baseCurrency, payload, rawPayload });
+    }
     broadcastEvent('activity', {
       eventId,
       provider,
@@ -197,9 +222,10 @@ function applyNormalizedDonation({ eventId, provider, grossAmount, creditMs, pay
   return result;
 }
 
-function applyTipFromSocket({ provider, eventId, gifterName, amount, currency, message }) {
+function applyTipFromSocket({ provider, eventId, gifterName, amount, currency, message, raw = null }) {
   const ctx = activeCtx();
   if (!ctx) return;
+  recordPayloadLog(ctx.db, { provider, transport: 'socket', payload: raw || { gifterName, amount, currency, message }, mediaDetected: mediaHint(raw, message) });
   const rules = readDonationRules(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
   const res = resolveTransactionCredit({ kind: 'cash_tip', amount, currency }, rules, ctx.fx);
   applyNormalizedDonation({
@@ -214,6 +240,7 @@ function applyTipFromSocket({ provider, eventId, gifterName, amount, currency, m
       originalCurrency: currency,
       txType: 'cash_tip',
     },
+    rawPayload: raw,
   });
 }
 
@@ -239,7 +266,11 @@ function applyStreamlabsEnvelope(eventData, filters) {
 }
 
 const streamlabsClient = createStreamlabsClient({
-  onEvent: (eventData, filters) => applyStreamlabsEnvelope(eventData, filters),
+  onEvent: (eventData, filters) => {
+    const ctx = activeCtx();
+    if (ctx) recordPayloadLog(ctx.db, { provider: 'streamlabs', transport: 'socket', payload: eventData });
+    return applyStreamlabsEnvelope(eventData, filters);
+  },
   logger: log,
 });
 const streamelementsClient = createStreamElementsClient({ onTip: applyTipFromSocket, logger: log });
@@ -605,10 +636,80 @@ function renderObsDockHtml(targetProfile) {
       overlay: { ...ov, totalCreditMs: hist.stats.totalCreditMs },
       goals,
       recentDonations: hist.donations,
+      alerts: alertsQueue.snapshot(targetProfile.id),
     };
   }
   const bootJson = JSON.stringify(initPayload).replace(/</g, '\\u003c');
   return tpl.replaceAll('__DOCK_INIT_JSON__', bootJson);
+}
+
+function renderObsAlertsHtml(targetProfile, url, mode) {
+  const tpl = fs.readFileSync(path.join(UI_DIR, mode === 'mediashare' ? 'source-mediashare.html' : 'source-alerts.html'), 'utf8');
+  const fx = store.getFxState();
+  let cfg = { alert: { bgMode: 'transparent', bgColor: '#00ff00', position: 'top-center' }, mediashare: {} };
+  let queue = null;
+  if (targetProfile) {
+    const db = store.openProfileDb(targetProfile.id);
+    cfg = readAlertConfig(db, targetProfile.baseCurrency, fx.ratesPerUsd);
+    queue = alertsQueue.snapshot(targetProfile.id);
+  }
+  const a = cfg.alert;
+  const bgMode = ['dark', 'transparent', 'chroma', 'color'].includes(a.bgMode) ? a.bgMode : 'transparent';
+  const bgStyle = bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(a.bgColor || '') ? ` style="--bg-color:${a.bgColor};"` : '';
+  const pos = ALERT_POSITIONS.includes(a.position) ? a.position : 'top-center';
+  const boot = {
+    mode: mode === 'mediashare' ? 'mediashare' : 'alerts',
+    profileId: targetProfile ? targetProfile.id : null,
+    token: url.searchParams.get('token') || '',
+    config: cfg,
+    queue,
+  };
+  const vars = {
+    __AL_BG__: bgMode,
+    __AL_BG_STYLE__: bgStyle,
+    __AL_POS__: mode === 'mediashare' ? 'center' : pos,
+    __AL_INIT_JSON__: JSON.stringify(boot).replace(/</g, '\\u003c'),
+  };
+  let html = tpl;
+  for (const [k, v] of Object.entries(vars)) html = html.replaceAll(k, v);
+  return html;
+}
+
+function soundFileFor(profileId) {
+  const dir = path.join(store.dataDir, 'profiles', profileId);
+  for (const ext of ['mp3', 'wav', 'ogg']) {
+    const file = path.join(dir, `alert-sound.${ext}`);
+    if (fs.existsSync(file)) return { file, ext };
+  }
+  return null;
+}
+
+function sniffAudioExt(buf) {
+  if (buf.length < 12) return null;
+  if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WAVE') return 'wav';
+  if (buf.slice(0, 4).toString('latin1') === 'OggS') return 'ogg';
+  if (buf.slice(0, 3).toString('latin1') === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return 'mp3';
+  return null;
+}
+
+function serveFileWithRange(req, res, file, contentType) {
+  const size = fs.statSync(file).size;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+  const base = { 'content-type': contentType, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600' };
+  if (range && (range[1] !== '' || range[2] !== '')) {
+    let start = range[1] === '' ? Math.max(0, size - Number(range[2])) : Number(range[1]);
+    let end = range[1] === '' || range[2] === '' ? size - 1 : Math.min(size - 1, Number(range[2]));
+    if (start > end || start >= size) {
+      res.writeHead(416, { 'content-range': `bytes */${size}` });
+      return res.end();
+    }
+    res.writeHead(206, { ...base, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+    if (req.method === 'HEAD') return res.end();
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...base, 'content-length': size });
+  if (req.method === 'HEAD') return res.end();
+  return fs.createReadStream(file).pipe(res);
 }
 
 // ------------------------------------------------------------ HTTP Server ---
@@ -674,7 +775,20 @@ const server = http.createServer(async (req, res) => {
       });
       return res.end(html);
     }
-    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css' || p === '/source-goal.css' || p === '/source-milestones.css' || p === '/dock.css')) {
+    if (req.method === 'GET' && (p === '/source/alerts' || p === '/source/mediashare')) {
+      const target = resolveObsProfile(url);
+      if (!target && url.searchParams.get('token')) {
+        return sendJson(res, 401, { error: 'invalid_obs_token' });
+      }
+      const html = renderObsAlertsHtml(target, url, p === '/source/mediashare' ? 'mediashare' : 'alerts');
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'content-length': Buffer.byteLength(html),
+      });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css' || p === '/source-goal.css' || p === '/source-milestones.css' || p === '/source-alerts.css' || p === '/dock.css')) {
       return serveStaticFile(res, path.join(UI_DIR, p.slice(1)));
     }
 
@@ -726,6 +840,7 @@ const server = http.createServer(async (req, res) => {
         broadcastOverlayTotals();
         broadcastGoals();
         broadcastEvent('profile_changed', { profile: created });
+        alertsQueue.boot(ctx.profile.id);
       }
       return sendJson(res, 200, { ok: true, profile: created, app: store.getAppMeta() });
     }
@@ -740,6 +855,7 @@ const server = http.createServer(async (req, res) => {
         broadcastOverlayTotals();
         broadcastGoals();
         broadcastEvent('profile_changed', { profile: switched });
+        alertsQueue.boot(ctx.profile.id);
       }
       return sendJson(res, 200, { ok: true, profile: switched, app: store.getAppMeta() });
     }
@@ -899,6 +1015,8 @@ const server = http.createServer(async (req, res) => {
         res.write(`event: state\ndata: ${JSON.stringify(snap)}\n\n`);
         res.write(`event: overlay\ndata: ${JSON.stringify({ ...ov, totalCreditMs: hist.stats.totalCreditMs, baseCurrency: ctx.profile.baseCurrency })}\n\n`);
         res.write(`event: goals\ndata: ${JSON.stringify({ goals, baseCurrency: ctx.profile.baseCurrency, payoutCurrency: ctx.profile.payoutCurrency || null })}\n\n`);
+        res.write(`event: alerts\ndata: ${JSON.stringify(alertsQueue.snapshot(ctx.profile.id))}\n\n`);
+        res.write(`event: alerts-config\ndata: ${JSON.stringify(readAlertConfig(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd))}\n\n`);
       }
       req.on('close', () => removeClient(res));
       return;
@@ -950,6 +1068,7 @@ const server = http.createServer(async (req, res) => {
         activeSession: finCur.activeSession,
         lastArchivedSession: prevArchived,
         unmatchedYoutubeLevels,
+        alerts: (() => { const q = alertsQueue.snapshot(ctx.profile.id); return q ? { paused: q.paused, muted: q.muted, pendingCount: q.pendingCount, current: q.current ? { gifterName: q.current.gifterName, platformLabel: q.current.platformLabel, mediaType: q.current.mediaType } : null } : null; })(),
       });
     }
 
@@ -1042,9 +1161,11 @@ const server = http.createServer(async (req, res) => {
         tierOrLevel = resolved.resolvedLabel;
       }
 
+      recordPayloadLog(ctx.db, { provider, transport: 'manual', payload: body, mediaDetected: mediaHint(body, message) });
       const result = applyNormalizedDonation({
         eventId: opId,
         provider,
+        rawPayload: body,
         grossAmount: resolved.grossAmount,
         creditMs: resolved.creditMs,
         payload: {
@@ -1299,12 +1420,21 @@ const server = http.createServer(async (req, res) => {
         rulesConfig: rules,
         fxState: ctx.fx,
       });
+      recordPayloadLog(ctx.db, {
+        provider: provId,
+        transport: 'webhook',
+        ok: parsed.ok,
+        error: parsed.ok ? null : parsed.error,
+        headers: req.headers,
+        payload: parsed.ok ? parsed.raw : rawBody,
+        mediaDetected: parsed.ok ? mediaHint(parsed.raw, parsed.event.payload.message) : null,
+      });
       if (!parsed.ok) {
         lastWebhookByProvider[provId] = { receivedAtMs: nowMs(), ok: false, error: parsed.error };
         broadcastEvent('activity', { provider: provId, ok: false, error: parsed.error });
         return sendJson(res, parsed.status, { error: parsed.error });
       }
-      const result = applyNormalizedDonation(parsed.event);
+      const result = applyNormalizedDonation({ ...parsed.event, rawPayload: parsed.raw });
       lastWebhookByProvider[provId] = {
         receivedAtMs: nowMs(),
         ok: result.status === 200,
@@ -1398,8 +1528,17 @@ const server = http.createServer(async (req, res) => {
         rulesConfig: rules,
         fxState: ctx.fx,
       });
+      recordPayloadLog(ctx.db, {
+        provider: provId,
+        transport: 'webhook',
+        ok: parsed.ok,
+        error: parsed.ok ? null : parsed.error,
+        headers: testHeaders,
+        payload: parsed.ok ? parsed.raw : rawPayload,
+        mediaDetected: parsed.ok ? mediaHint(parsed.raw, parsed.event.payload.message) : null,
+      });
       if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error });
-      const result = applyNormalizedDonation(parsed.event);
+      const result = applyNormalizedDonation({ ...parsed.event, rawPayload: parsed.raw });
       lastWebhookByProvider[provId] = {
         receivedAtMs: nowMs(),
         ok: result.status === 200,
@@ -1409,6 +1548,111 @@ const server = http.createServer(async (req, res) => {
         creditMs: parsed.event.creditMs,
       };
       return sendJson(res, result.status, { ok: result.status === 200, provider: provId, eventId: parsed.event.eventId, grossAmount: parsed.event.grossAmount, creditMs: parsed.event.creditMs, ...result.body });
+    }
+
+    // 14b. Alerts & Mediashare (all accept scoped ?profile=&token= for /dock and OBS overlays)
+    if (p.startsWith('/api/alerts/') || p.startsWith('/api/media/')) {
+      const scoped = resolveScopedCtx(url, ctx);
+      if (scoped.invalidToken) return sendJson(res, 401, { error: 'invalid_obs_token' });
+      const aCtx = scoped.ctx;
+      const pid = aCtx.profile.id;
+
+      if (req.method === 'GET' && p === '/api/alerts/config') {
+        return sendJson(res, 200, readAlertConfig(aCtx.db, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd));
+      }
+      if (req.method === 'PUT' && p === '/api/alerts/config') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const saved = updateAlertConfig(aCtx.db, body, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        broadcastEvent('alerts-config', saved, { profileId: pid });
+        alertsQueue.emit(pid);
+        alertsQueue.kick(pid);
+        return sendJson(res, 200, { ok: true, ...saved });
+      }
+      if (req.method === 'GET' && p === '/api/alerts/queue') {
+        return sendJson(res, 200, alertsQueue.snapshot(pid));
+      }
+      if (req.method === 'POST' && p === '/api/alerts/control') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const out = alertsQueue.control(pid, { action: String(body.action || ''), itemId: typeof body.itemId === 'string' ? body.itemId : null });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      if (req.method === 'POST' && p === '/api/alerts/ack') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, alertsQueue.ack(pid, { itemId: String(body.itemId || ''), outcome: body.outcome === 'media_error' ? 'media_error' : 'done' }));
+      }
+      if (req.method === 'POST' && p === '/api/alerts/test') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const kind = ['alert', 'x_image', 'x_multi_image', 'x_video', 'youtube', 'media'].includes(body.kind) ? body.kind : 'alert';
+        const cfg = readAlertConfig(aCtx.db, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        const base = aCtx.profile.baseCurrency;
+        const minMedia = Math.max(...Object.values(cfg.mediashare.sources).map((src) => Number(src.minAmount) || 0));
+        const amount = Number(body.amount) > 0 ? Number(body.amount) : Math.max(niceRoundedAmount(5, base, aCtx.fx.ratesPerUsd), minMedia, cfg.alert.minAmount);
+        // Verified public samples (2026-12-17). Multi-photo has no stable public sample: paste any post URL to test it.
+        const SAMPLE = {
+          x_image: 'https://x.com/TheEllenShow/status/440322224407314432',
+          x_multi_image: 'https://x.com/TheEllenShow/status/440322224407314432',
+          x_video: 'https://x.com/SpaceX/status/1732824684683784516',
+          youtube: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        };
+        const mediaUrl = typeof body.mediaUrl === 'string' && /^https:\/\//i.test(body.mediaUrl.trim()) ? body.mediaUrl.trim().slice(0, 500) : (SAMPLE[kind] || '');
+        const message = `${typeof body.message === 'string' ? body.message.slice(0, 300) : 'Thanks for the stream!'}${kind !== 'alert' && mediaUrl ? ` ${mediaUrl}` : ''}`;
+        const out = alertsQueue.enqueue(pid, {
+          eventId: `test-${crypto.randomUUID()}`,
+          provider: typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim().slice(0, 40) : 'test',
+          grossAmount: amount,
+          currency: base,
+          payload: { gifterName: typeof body.gifterName === 'string' && body.gifterName.trim() ? body.gifterName.trim().slice(0, 60) : 'Test Viewer', message },
+        });
+        return sendJson(res, out.enqueued ? 200 : 400, { ok: out.enqueued, ...out });
+      }
+      if (req.method === 'GET' && p === '/api/alerts/sound') {
+        const snd = soundFileFor(pid);
+        if (!snd) return sendJson(res, 404, { error: 'no_custom_sound' });
+        return serveFileWithRange(req, res, snd.file, MIME[`.${snd.ext}`]);
+      }
+      if (req.method === 'POST' && p === '/api/alerts/sound') {
+        const body = JSON.parse(await readBody(req, 3 * 1024 * 1024 + 4096) || '{}');
+        const b64 = typeof body.dataBase64 === 'string' ? body.dataBase64.replace(/^data:[^,]*,/, '') : '';
+        const buf = Buffer.from(b64, 'base64');
+        if (!buf.length || buf.length > MAX_SOUND_BYTES) return sendJson(res, 400, { error: 'sound_too_large_or_empty' });
+        const ext = sniffAudioExt(buf);
+        if (!ext) return sendJson(res, 400, { error: 'unsupported_audio_format' });
+        const dir = path.join(store.dataDir, 'profiles', pid);
+        for (const e of ['mp3', 'wav', 'ogg']) fs.rmSync(path.join(dir, `alert-sound.${e}`), { force: true });
+        fs.writeFileSync(path.join(dir, `alert-sound.${ext}`), buf);
+        const saved = updateAlertConfig(aCtx.db, { alert: { customSoundExt: ext } }, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        broadcastEvent('alerts-config', saved, { profileId: pid });
+        return sendJson(res, 200, { ok: true, ext, bytes: buf.length, ...saved });
+      }
+      if (req.method === 'DELETE' && p === '/api/alerts/sound') {
+        const dir = path.join(store.dataDir, 'profiles', pid);
+        for (const e of ['mp3', 'wav', 'ogg']) fs.rmSync(path.join(dir, `alert-sound.${e}`), { force: true });
+        const saved = updateAlertConfig(aCtx.db, { alert: { customSoundExt: '' } }, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        broadcastEvent('alerts-config', saved, { profileId: pid });
+        return sendJson(res, 200, { ok: true, ...saved });
+      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/api/media/cache/')) {
+        const file = mediaResolver.cachePath(decodeURIComponent(p.slice('/api/media/cache/'.length)));
+        if (!file || !fs.existsSync(file)) return sendJson(res, 404, { error: 'not_cached' });
+        return serveFileWithRange(req, res, file, MIME[path.extname(file)] || 'application/octet-stream');
+      }
+      if (req.method === 'GET' && p === '/api/media/ytdlp/status') {
+        return sendJson(res, 200, ytdlpManager.getStatus());
+      }
+      if (req.method === 'POST' && p === '/api/media/ytdlp/install') {
+        const st = await ytdlpManager.install();
+        alertsQueue.emit(pid);
+        return sendJson(res, st.status === 'error' ? 502 : 200, st);
+      }
+      return sendJson(res, 404, { error: 'not_found' });
+    }
+
+    // 14c. Raw Payload Inspector (redacted, newest 50 rows)
+    if (req.method === 'GET' && p === '/api/integrations/payload-logs') {
+      return sendJson(res, 200, { logs: readPayloadLogs(ctx.db, { provider: url.searchParams.get('provider') || '', limit: url.searchParams.get('limit') || 50 }) });
+    }
+    if (req.method === 'DELETE' && p === '/api/integrations/payload-logs') {
+      return sendJson(res, 200, { ok: true, deleted: clearPayloadLogs(ctx.db) });
     }
 
     // 15. Finance & Revenue Accounting (Dynamic Base Currency + 5-Format Exports)
@@ -1496,8 +1740,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Boot sockets & FX scheduler
+// Boot sockets, FX scheduler & the active profile's alert queue
 syncSocketsForActiveProfile();
+alertsQueue.boot(store.getActiveProfile()?.id);
 fxScheduler.start();
 
 function listenWithFallback(candidates) {

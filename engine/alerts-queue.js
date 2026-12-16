@@ -1,0 +1,430 @@
+// Unified Alert + Mediashare queue (one sequential player per profile).
+//
+// Rows live in SQLite `alert_queue` (pending -> prefetching -> playing -> done | skipped | failed).
+// The server owns the clock: each item gets startedAtMs / endsAtMs, OBS overlays render it and
+// POST /api/alerts/ack when the exit animation ends, and a server watchdog advances the queue at
+// endsAtMs + animation + 1.5 s even when no Browser Source is open or a browser crashed.
+
+import crypto from 'node:crypto';
+import { nowMs } from './clock.js';
+import {
+  buildDefaultAlertConfig, buildDefaultMediashareConfig, sanitizeAlertConfig,
+  sanitizeMediashareConfig, platformDisplay, formatAlertSupportLine,
+} from './alerts-defaults.js';
+import { detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback } from './media-url.js';
+import { formatGoalAmount } from './goals.js';
+import { convertCrossCurrency } from './fx.js';
+
+const WATCHDOG_GRACE_MS = 1500;
+const KEEP_FINISHED_ROWS = 200;
+const STALE_PENDING_MS = 30 * 60 * 1000;
+
+function parseJson(s, fb) {
+  try { return s ? JSON.parse(s) : fb; } catch { return fb; }
+}
+
+export function readAlertConfig(db, baseCurrency = 'USD', ratesPerUsd = null) {
+  const row = db.prepare('SELECT alert_json, mediashare_json FROM alert_config WHERE id = 1').get();
+  const rates = ratesPerUsd || undefined;
+  return {
+    alert: sanitizeAlertConfig(parseJson(row?.alert_json, {}), buildDefaultAlertConfig(baseCurrency, rates)),
+    mediashare: sanitizeMediashareConfig(parseJson(row?.mediashare_json, {}), buildDefaultMediashareConfig(baseCurrency, rates)),
+  };
+}
+
+export function updateAlertConfig(db, patch = {}, baseCurrency = 'USD', ratesPerUsd = null) {
+  const cur = readAlertConfig(db, baseCurrency, ratesPerUsd);
+  const alert = patch.alert && typeof patch.alert === 'object' ? sanitizeAlertConfig(patch.alert, cur.alert) : cur.alert;
+  const mediashare = patch.mediashare && typeof patch.mediashare === 'object'
+    ? sanitizeMediashareConfig(patch.mediashare, cur.mediashare)
+    : cur.mediashare;
+  db.prepare(
+    `INSERT INTO alert_config (id, alert_json, mediashare_json, updated_at_ms) VALUES (1, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET alert_json = excluded.alert_json, mediashare_json = excluded.mediashare_json, updated_at_ms = excluded.updated_at_ms`,
+  ).run(JSON.stringify(alert), JSON.stringify(mediashare), nowMs());
+  return { alert, mediashare };
+}
+
+function rowToItem(r) {
+  return {
+    itemId: r.item_id,
+    eventId: r.event_id,
+    provider: r.provider,
+    gifterName: r.gifter_name,
+    grossAmount: r.gross_amount,
+    currency: r.currency,
+    originalAmount: r.original_amount,
+    originalCurrency: r.original_cur,
+    message: r.message,
+    cleanedMessage: r.cleaned_message,
+    meta: parseJson(r.media_json, {}) || {},
+    durationMs: r.duration_ms,
+    status: r.status,
+    errorReason: r.error_reason,
+    createdAtMs: r.created_at_ms,
+    startedAtMs: r.started_at_ms,
+    finishedAtMs: r.finished_at_ms,
+  };
+}
+
+export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logger = () => {} }) {
+  const ctrls = new Map();
+
+  function ctxFor(profileId) {
+    const profile = store.getProfileById(profileId);
+    if (!profile) return null;
+    const fx = store.getFxState();
+    const db = store.openProfileDb(profileId);
+    const base = profile.baseCurrency || 'USD';
+    const payout = typeof profile.payoutCurrency === 'string' && /^[A-Z]{3}$/.test(profile.payoutCurrency) && profile.payoutCurrency !== base
+      ? profile.payoutCurrency : null;
+    return { profile, db, fx, base, payout, cfg: readAlertConfig(db, base, fx.ratesPerUsd) };
+  }
+
+  function ctrl(profileId) {
+    let c = ctrls.get(profileId);
+    if (c) return c;
+    c = { profileId, paused: false, muted: false, current: null, starting: false, watchdog: null, prefetch: new Map() };
+    ctrls.set(profileId, c);
+    const ctx = ctxFor(profileId);
+    if (ctx) {
+      // Crash / restart recovery: re-queue the interrupted item, drop stale backlog.
+      const now = nowMs();
+      ctx.db.prepare(`UPDATE alert_queue SET status = 'pending' WHERE status IN ('playing', 'prefetching')`).run();
+      ctx.db.prepare(`UPDATE alert_queue SET status = 'skipped', error_reason = 'stale', finished_at_ms = ? WHERE status = 'pending' AND created_at_ms < ?`)
+        .run(now, now - STALE_PENDING_MS);
+    }
+    return c;
+  }
+
+  function orderSql(cfg) {
+    return cfg.mediashare.playHighestFirst ? 'gross_amount DESC, created_at_ms ASC, rowid ASC' : 'created_at_ms ASC, rowid ASC';
+  }
+
+  // ------------------------------------------------------------ Snapshot ---
+
+  function decorate(item, ctx) {
+    const { alert } = ctx.cfg;
+    const pd = platformDisplay(item.provider);
+    const fmt = { showCurrencyCode: alert.showCurrencyCode };
+    const amountText = formatGoalAmount(item.grossAmount, item.currency, fmt);
+    const chips = [];
+    if (item.originalCurrency && item.originalCurrency !== item.currency && Number(item.originalAmount) > 0) {
+      chips.push(formatGoalAmount(item.originalAmount, item.originalCurrency, fmt));
+    }
+    if (alert.showPayoutEquivalent && ctx.payout) {
+      chips.push(`~ ${formatGoalAmount(convertCrossCurrency(item.grossAmount, item.currency, ctx.payout, ctx.fx.ratesPerUsd), ctx.payout, fmt)}`);
+    }
+    return {
+      itemId: item.itemId,
+      eventId: item.eventId,
+      provider: item.provider,
+      platformLabel: pd.label,
+      platformDot: pd.dotColor,
+      gifterName: item.gifterName,
+      grossAmount: item.grossAmount,
+      currency: item.currency,
+      amountText,
+      chips,
+      message: item.cleanedMessage,
+      supportLine: formatAlertSupportLine(alert.supportTemplate, { sender: item.gifterName, amount: amountText, platform: pd.label }),
+      mediaType: item.meta.resolved?.kind || item.meta.detected?.sourceType || null,
+      mediaSource: item.meta.detected?.sourceType || null,
+      note: item.meta.note || item.errorReason || null,
+      status: item.status,
+      createdAtMs: item.createdAtMs,
+      finishedAtMs: item.finishedAtMs,
+    };
+  }
+
+  function snapshot(profileId) {
+    const ctx = ctxFor(profileId);
+    if (!ctx) return null;
+    const c = ctrl(profileId);
+    const { alert } = ctx.cfg;
+    const pending = ctx.db.prepare(`SELECT * FROM alert_queue WHERE status IN ('pending', 'prefetching') ORDER BY ${orderSql(ctx.cfg)} LIMIT 25`).all().map(rowToItem);
+    const pendingCount = ctx.db.prepare(`SELECT COUNT(*) AS n FROM alert_queue WHERE status IN ('pending', 'prefetching')`).get().n;
+    const recent = ctx.db.prepare(`SELECT * FROM alert_queue WHERE status IN ('done', 'skipped', 'failed') ORDER BY finished_at_ms DESC, rowid DESC LIMIT 10`).all().map(rowToItem);
+    let current = null;
+    if (c.current) {
+      const cur = c.current;
+      current = {
+        ...decorate(cur, ctx),
+        startedAtMs: cur.startedAtMs,
+        endsAtMs: cur.endsAtMs,
+        durationMs: cur.durationMs,
+        textHidden: Boolean(cur.meta.textHidden),
+        media: cur.media,
+        animationIn: alert.animationIn,
+        animationOut: alert.animationOut,
+        animationDurationMs: alert.animationDurationMs,
+        showMediaProgressBar: ctx.cfg.mediashare.showMediaProgressBar,
+        sound: { enabled: alert.soundEnabled, volume: alert.soundVolume, custom: Boolean(alert.customSoundExt) },
+      };
+    }
+    return {
+      profileId,
+      serverNowMs: nowMs(),
+      paused: c.paused,
+      muted: c.muted,
+      current,
+      pending: pending.map((it) => decorate(it, ctx)),
+      pendingCount,
+      recent: recent.map((it) => decorate(it, ctx)),
+      ytdlp: ytdlp ? ytdlp.getStatus() : { status: 'not_installed', ready: false },
+    };
+  }
+
+  function emit(profileId) {
+    const snap = snapshot(profileId);
+    if (snap) broadcastEvent('alerts', snap, { profileId });
+    return snap;
+  }
+
+  // -------------------------------------------------------------- Player ---
+
+  function setRow(db, itemId, fields) {
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE alert_queue SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE item_id = ?`).run(...keys.map((k) => fields[k]), itemId);
+  }
+
+  function resolveCached(c, item) {
+    let p = c.prefetch.get(item.itemId);
+    if (!p) {
+      p = resolver.resolve(item.meta.detected);
+      p.catch(() => {}); // observed later by prepare()
+      c.prefetch.set(item.itemId, p);
+    }
+    return p;
+  }
+
+  async function prepare(c, item, ctx) {
+    const { alert, mediashare } = ctx.cfg;
+    const textMs = alert.textOnlyDurationSec * 1000;
+    const fallbackMs = mediashare.fallbackDurationSec * 1000;
+    if (!item.meta.detected) return { media: null, durationMs: textMs, note: item.meta.note || null };
+    let resolved;
+    try {
+      resolved = await resolveCached(c, item);
+    } catch (err) {
+      return { media: null, durationMs: fallbackMs, note: String(err && err.message || err).slice(0, 80), resolved: null };
+    } finally {
+      c.prefetch.delete(item.itemId);
+    }
+    if (resolved.isNsfw && mediashare.blockNsfw) return { media: null, durationMs: textMs, note: 'nsfw_blocked', resolved };
+    const calc = calculateMediaPlayback({
+      media: { sourceType: resolved.sourceType, photos: resolved.photoKeys },
+      mediaKind: resolved.kind === 'images' ? 'images' : 'video',
+      actualDurationSec: resolved.actualDurationSec,
+      grossAmount: item.grossAmount,
+      mediashareConfig: mediashare,
+    });
+    if (!calc.allowMedia) return { media: null, durationMs: textMs, note: calc.reason, resolved };
+    const source = mediashare.sources[resolved.sourceType] || {};
+    return {
+      media: { ...resolved, durationSec: calc.durationSec, slideIntervalMs: calc.slideIntervalMs, volume: source.volume ?? 75 },
+      durationMs: calc.durationSec * 1000,
+      note: null,
+      resolved,
+    };
+  }
+
+  function prefetchNext(c, ctx) {
+    if (c.prefetch.size > 0) return;
+    const next = ctx.db.prepare(`SELECT * FROM alert_queue WHERE status = 'pending' ORDER BY ${orderSql(ctx.cfg)} LIMIT 1`).get();
+    if (!next) return;
+    const item = rowToItem(next);
+    if (item.meta.detected) resolveCached(c, item);
+  }
+
+  async function kick(profileId) {
+    const c = ctrl(profileId);
+    if (c.paused || c.current || c.starting) return;
+    c.starting = true;
+    try {
+      for (let guard = 0; guard < 50; guard += 1) {
+        const ctx = ctxFor(profileId);
+        if (!ctx || c.paused) return;
+        const row = ctx.db.prepare(`SELECT * FROM alert_queue WHERE status = 'pending' ORDER BY ${orderSql(ctx.cfg)} LIMIT 1`).get();
+        if (!row) return;
+        const item = rowToItem(row);
+        setRow(ctx.db, item.itemId, { status: 'prefetching' });
+        const prep = await prepare(c, item, ctx);
+        const fresh = ctx.db.prepare('SELECT status FROM alert_queue WHERE item_id = ?').get(item.itemId);
+        if (!fresh || fresh.status !== 'prefetching') continue; // skipped / cleared while resolving
+        if (!prep.media && item.meta.textHidden) {
+          setRow(ctx.db, item.itemId, { status: 'failed', error_reason: prep.note || 'media_unavailable', finished_at_ms: nowMs() });
+          continue;
+        }
+        if (c.paused) { setRow(ctx.db, item.itemId, { status: 'pending' }); return; }
+        start(c, item, prep, ctx);
+        prefetchNext(c, ctx);
+        return;
+      }
+    } catch (err) {
+      logger('alerts_queue_error', { message: String(err && err.message || err).slice(0, 200) });
+    } finally {
+      c.starting = false;
+      emit(profileId);
+    }
+  }
+
+  function armWatchdog(c, ctx) {
+    if (c.watchdog) clearTimeout(c.watchdog);
+    const cur = c.current;
+    const wait = Math.max(0, cur.endsAtMs - nowMs()) + ctx.cfg.alert.animationDurationMs + WATCHDOG_GRACE_MS;
+    c.watchdog = setTimeout(() => { c.watchdog = null; finish(c.profileId, cur.itemId, 'done', 'watchdog'); }, wait);
+    if (typeof c.watchdog.unref === 'function') c.watchdog.unref();
+  }
+
+  function start(c, item, prep, ctx) {
+    const now = nowMs();
+    const animMs = ctx.cfg.alert.animationDurationMs;
+    const meta = { ...item.meta, resolved: prep.resolved || item.meta.resolved || null, note: prep.note };
+    setRow(ctx.db, item.itemId, {
+      status: 'playing', started_at_ms: now, duration_ms: prep.durationMs, media_json: JSON.stringify(meta), error_reason: prep.note,
+    });
+    c.current = { ...item, meta, status: 'playing', media: prep.media, durationMs: prep.durationMs, startedAtMs: now, endsAtMs: now + animMs + prep.durationMs };
+    armWatchdog(c, ctx);
+  }
+
+  function finish(profileId, itemId, status = 'done', reason = null) {
+    const c = ctrl(profileId);
+    if (!c.current || c.current.itemId !== itemId) return false;
+    if (c.watchdog) { clearTimeout(c.watchdog); c.watchdog = null; }
+    const ctx = ctxFor(profileId);
+    c.current = null;
+    if (ctx) {
+      setRow(ctx.db, itemId, { status, finished_at_ms: nowMs(), ...(reason && status !== 'done' ? { error_reason: reason } : {}) });
+      ctx.db.prepare(
+        `DELETE FROM alert_queue WHERE status IN ('done','skipped','failed') AND item_id NOT IN (
+           SELECT item_id FROM alert_queue WHERE status IN ('done','skipped','failed') ORDER BY finished_at_ms DESC LIMIT ${KEEP_FINISHED_ROWS})`,
+      ).run();
+    }
+    emit(profileId);
+    kick(profileId);
+    return true;
+  }
+
+  // --------------------------------------------------------------- Public ---
+
+  /**
+   * Enqueue a credited donation (or test trigger). Never throws into the ingest path.
+   * forceMedia: optional detected-media object (Test X Media); otherwise 2-layer detection.
+   */
+  function enqueue(profileId, { eventId, provider, grossAmount, currency, payload = {}, rawPayload = null, forceMedia = null }) {
+    try {
+      const ctx = ctxFor(profileId);
+      if (!ctx) return { enqueued: false, reason: 'no_profile' };
+      const { alert, mediashare } = ctx.cfg;
+      const message = typeof payload.message === 'string' ? payload.message : '';
+      const det = forceMedia
+        ? { detected: forceMedia, cleanedMessage: cleanMessageUrls(message, forceMedia.rawUrl) }
+        : detectMediaFromPayload(rawPayload, message);
+      let detected = det.detected;
+      let note = null;
+      if (detected) {
+        const pre = calculateMediaPlayback({ media: detected, mediaKind: 'video', grossAmount, mediashareConfig: mediashare });
+        if (!pre.allowMedia) { note = pre.reason; detected = null; }
+      }
+      const alertOn = alert.enabled && Number(grossAmount) >= alert.minAmount;
+      if (!alertOn && !detected) return { enqueued: false, reason: alert.enabled ? 'below_alert_minimum' : 'alerts_disabled', mediaDetected: det.detected?.sourceType || null };
+      const itemId = `aq-${String(eventId || crypto.randomUUID()).slice(0, 120)}`;
+      const ins = ctx.db.prepare(
+        `INSERT OR IGNORE INTO alert_queue (
+          item_id, event_id, provider, gifter_name, gross_amount, currency, original_amount, original_cur,
+          message, cleaned_message, media_json, duration_ms, status, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      ).run(
+        itemId, eventId || null, String(provider || 'Manual').slice(0, 40),
+        String(payload.gifterName || 'Anonymous').slice(0, 120), Number(grossAmount) || 0, currency || ctx.base,
+        Number.isFinite(Number(payload.originalAmount)) && payload.originalAmount !== null ? Number(payload.originalAmount) : null,
+        typeof payload.originalCurrency === 'string' ? payload.originalCurrency.slice(0, 8) : null,
+        message.slice(0, 500), det.cleanedMessage.slice(0, 500),
+        JSON.stringify({ detected, note, textHidden: !alertOn }), alert.textOnlyDurationSec * 1000, nowMs(),
+      );
+      if (ins.changes === 0) return { enqueued: false, reason: 'duplicate', itemId };
+      kick(profileId);
+      emit(profileId);
+      return { enqueued: true, itemId, mediaDetected: detected?.sourceType || null, note };
+    } catch (err) {
+      logger('alerts_enqueue_error', { message: String(err && err.message || err).slice(0, 200) });
+      return { enqueued: false, reason: 'error' };
+    }
+  }
+
+  function control(profileId, { action, itemId = null } = {}) {
+    const c = ctrl(profileId);
+    const ctx = ctxFor(profileId);
+    if (!ctx) return { ok: false, error: 'no_profile' };
+    const now = nowMs();
+    switch (action) {
+      case 'pause': c.paused = true; break;
+      case 'resume': c.paused = false; kick(profileId); break;
+      case 'mute': c.muted = true; break;
+      case 'unmute': c.muted = false; break;
+      case 'skip': {
+        const target = itemId || c.current?.itemId;
+        if (!target) return { ok: false, error: 'nothing_playing' };
+        if (c.current && c.current.itemId === target) { finish(profileId, target, 'skipped', 'skipped'); return { ok: true, snapshot: snapshot(profileId) }; }
+        const r = ctx.db.prepare(`UPDATE alert_queue SET status = 'skipped', error_reason = 'removed', finished_at_ms = ? WHERE item_id = ? AND status IN ('pending', 'prefetching')`).run(now, target);
+        if (r.changes === 0) return { ok: false, error: 'item_not_found' };
+        c.prefetch.delete(target);
+        break;
+      }
+      case 'clear': {
+        ctx.db.prepare(`UPDATE alert_queue SET status = 'skipped', error_reason = 'cleared', finished_at_ms = ? WHERE status IN ('pending', 'prefetching')`).run(now);
+        c.prefetch.clear();
+        break;
+      }
+      case 'replay': {
+        const src = itemId ? ctx.db.prepare('SELECT * FROM alert_queue WHERE item_id = ?').get(itemId) : null;
+        if (!src) return { ok: false, error: 'item_not_found' };
+        const busy = src.event_id && ctx.db.prepare(`SELECT 1 FROM alert_queue WHERE event_id = ? AND status IN ('pending', 'prefetching', 'playing')`).get(src.event_id);
+        if (busy) return { ok: true, duplicate: true, snapshot: snapshot(profileId) };
+        const meta = parseJson(src.media_json, {}) || {};
+        ctx.db.prepare(
+          `INSERT INTO alert_queue (item_id, event_id, provider, gifter_name, gross_amount, currency, original_amount, original_cur,
+            message, cleaned_message, media_json, duration_ms, status, created_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+        ).run(
+          `aq-replay-${crypto.randomUUID()}`, src.event_id, src.provider, src.gifter_name, src.gross_amount, src.currency,
+          src.original_amount, src.original_cur, src.message, src.cleaned_message,
+          JSON.stringify({ detected: meta.detected || null, note: null, textHidden: Boolean(meta.textHidden && meta.detected) }),
+          src.duration_ms, now,
+        );
+        kick(profileId);
+        break;
+      }
+      default: return { ok: false, error: 'invalid_action' };
+    }
+    return { ok: true, snapshot: emit(profileId) };
+  }
+
+  /** Overlay acknowledgement: playback + exit animation finished, or the media failed to play. */
+  function ack(profileId, { itemId, outcome = 'done' } = {}) {
+    const c = ctrl(profileId);
+    if (!c.current || c.current.itemId !== itemId) return { ok: true, stale: true };
+    if (outcome === 'media_error' && c.current.media) {
+      const ctx = ctxFor(profileId);
+      if (c.current.meta.textHidden || !ctx) { finish(profileId, itemId, 'failed', 'media_error'); return { ok: true }; }
+      const now = nowMs();
+      const fallbackMs = ctx.cfg.mediashare.fallbackDurationSec * 1000;
+      c.current = { ...c.current, media: null, meta: { ...c.current.meta, note: 'media_error' }, durationMs: fallbackMs, endsAtMs: now + fallbackMs };
+      setRow(ctx.db, itemId, { duration_ms: fallbackMs, error_reason: 'media_error' });
+      armWatchdog(c, ctx);
+      emit(profileId);
+      return { ok: true, fallback: true };
+    }
+    finish(profileId, itemId, 'done');
+    return { ok: true };
+  }
+
+  function boot(profileId) {
+    if (!profileId) return;
+    ctrl(profileId);
+    kick(profileId);
+  }
+
+  return { enqueue, control, ack, snapshot, emit, boot, kick };
+}

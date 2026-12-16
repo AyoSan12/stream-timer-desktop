@@ -144,6 +144,7 @@ export function createStreamElementsClient({ onTip, logger = () => {} } = {}) {
               state.eventsReceived += 1;
               Promise.resolve(onTip({
                 provider: 'streamelements',
+                raw: msg.data,
                 eventId: makeEventId('se', msg.data._id || d.tipId || d.id, d),
                 gifterName: cleanText(d.user?.username || d.displayName || d.username || d.name, 120, 'Anonymous'),
                 amount,
@@ -245,6 +246,7 @@ export function createTrakteerClient({ onTip, logger = () => {} } = {}) {
               state.eventsReceived += 1;
               Promise.resolve(onTip({
                 provider: 'trakteer',
+                raw: d,
                 eventId: makeEventId('trk-ws', d.id || d.transaction_id, d),
                 gifterName: cleanText(d.supporter_name || d.name, 120, 'Anonymous'),
                 amount,
@@ -328,6 +330,7 @@ export function createTipeeeStreamClient({ onTip, logger = () => {} } = {}) {
                 state.eventsReceived += 1;
                 Promise.resolve(onTip({
                   provider: 'tipeeestream',
+                  raw: e,
                   eventId: makeEventId('tip', e.id, e),
                   gifterName: cleanText(p.username, 120, 'Anonymous'),
                   amount,
@@ -435,6 +438,7 @@ export function createDonationAlertsClient({ onTip, logger = () => {} } = {}) {
               state.eventsReceived += 1;
               Promise.resolve(onTip({
                 provider: 'donationalerts',
+                raw: d,
                 eventId: makeEventId('da', d.id, d),
                 gifterName: cleanText(d.username, 120, 'Anonymous'),
                 amount,
@@ -565,6 +569,7 @@ export function createChzzkClient({ onTip, logger = () => {} } = {}) {
                 state.eventsReceived += 1;
                 Promise.resolve(onTip({
                   provider: 'chzzk',
+                  raw: { ...item, extras },
                   eventId: makeEventId('chzzk', item.msgTime || extras.donationId, { item, extras }),
                   gifterName: cleanText(profile?.nickname || extras.nickname, 120, 'Anonymous'),
                   amount,
@@ -824,6 +829,7 @@ export function parseWebhookRequest({
 
   return {
     ok: true,
+    raw: parsed, // structured media pass-through (e.g. Trakteer media.video) for the alerts queue
     event: {
       eventId,
       provider: providerId,

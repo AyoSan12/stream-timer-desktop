@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { buildDefaultRulesForCurrency, normalizeRulesConfig } from './domain.js';
 import { buildDefaultFinanceConfig } from './finance.js';
 import { buildDefaultGoal } from './goals.js';
+import { buildDefaultAlertConfig, buildDefaultMediashareConfig } from './alerts-defaults.js';
 import { BASELINE_RATES_PER_USD } from './fx.js';
 import { nowMs } from './clock.js';
 
@@ -137,6 +138,49 @@ CREATE TABLE IF NOT EXISTS stream_goal (
   sort_order       INTEGER NOT NULL DEFAULT 0,
   updated_at_ms    INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS alert_config (
+  id              INTEGER PRIMARY KEY CHECK (id = 1),
+  alert_json      TEXT    NOT NULL,
+  mediashare_json TEXT    NOT NULL,
+  updated_at_ms   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_queue (
+  item_id         TEXT    PRIMARY KEY,
+  event_id        TEXT,
+  provider        TEXT    NOT NULL,
+  gifter_name     TEXT    NOT NULL,
+  gross_amount    REAL    NOT NULL,
+  currency        TEXT    NOT NULL,
+  original_amount REAL,
+  original_cur    TEXT,
+  message         TEXT    NOT NULL DEFAULT '',
+  cleaned_message TEXT    NOT NULL DEFAULT '',
+  media_json      TEXT,
+  duration_ms     INTEGER NOT NULL DEFAULT 8000,
+  status          TEXT    NOT NULL CHECK (status IN ('pending','prefetching','playing','done','skipped','failed')),
+  error_reason    TEXT,
+  created_at_ms   INTEGER NOT NULL,
+  started_at_ms   INTEGER,
+  finished_at_ms  INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS alert_queue_status_idx ON alert_queue (status, created_at_ms ASC);
+
+CREATE TABLE IF NOT EXISTS raw_payload_log (
+  log_id         TEXT    PRIMARY KEY,
+  provider       TEXT    NOT NULL,
+  transport      TEXT    NOT NULL CHECK (transport IN ('webhook','socket','manual')),
+  ok             INTEGER NOT NULL DEFAULT 1,
+  error_msg      TEXT,
+  media_detected TEXT,
+  headers_json   TEXT    NOT NULL DEFAULT '{}',
+  payload_json   TEXT    NOT NULL,
+  received_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS raw_payload_log_time_idx ON raw_payload_log (received_at_ms DESC);
 `;
 
 export function defaultDataDir() {
@@ -294,6 +338,14 @@ export function createProfileStore(dataDir = defaultDataDir()) {
         now,
       );
     }
+
+    db.prepare(
+      `INSERT OR IGNORE INTO alert_config (id, alert_json, mediashare_json, updated_at_ms) VALUES (1, ?, ?, ?)`,
+    ).run(
+      JSON.stringify(buildDefaultAlertConfig(baseCurrency, fxCache.ratesPerUsd)),
+      JSON.stringify(buildDefaultMediashareConfig(baseCurrency, fxCache.ratesPerUsd)),
+      now,
+    );
 
     // One-time upgrade for untouched v1.1.0 indigo factory default -> native obsidian glass matching Timer Overlay
     db.exec('CREATE TABLE IF NOT EXISTS profile_migration (key TEXT PRIMARY KEY, applied_at_ms INTEGER NOT NULL);');
@@ -607,6 +659,8 @@ export function createProfileStore(dataDir = defaultDataDir()) {
         finance_session: db.prepare('SELECT * FROM finance_session').all(),
         finance_config: db.prepare('SELECT * FROM finance_config').all(),
         stream_goal: db.prepare('SELECT * FROM stream_goal ORDER BY sort_order ASC, updated_at_ms ASC').all(),
+        // Transient alert_queue / raw_payload_log rows are intentionally not exported.
+        alert_config: db.prepare('SELECT * FROM alert_config').all(),
       },
     };
   }
@@ -685,6 +739,11 @@ export function createProfileStore(dataDir = defaultDataDir()) {
             Number(r.sort_order) || 0, r.updated_at_ms ?? nowMs(),
           );
         }
+      }
+      if (Array.isArray(t.alert_config) && t.alert_config[0]) {
+        const r = t.alert_config[0];
+        db.prepare('UPDATE alert_config SET alert_json=?, mediashare_json=?, updated_at_ms=? WHERE id=1')
+          .run(String(r.alert_json || '{}'), String(r.mediashare_json || '{}'), r.updated_at_ms ?? nowMs());
       }
       db.exec('COMMIT');
     } catch (err) {
