@@ -3586,7 +3586,10 @@ const MEDIA_KIND_LABEL = { images: 'Photos', video: 'Video', youtube: 'YouTube',
 function buildAlertsObsUrl(route = '/source/alerts', masked = true, extra = '') {
   if (!activeProfile) return '';
   const tok = masked ? '••••••••' : encodeURIComponent(activeProfile.readToken);
-  return `${window.location.origin}${route}?profile=${encodeURIComponent(activeProfile.id)}&token=${tok}${extra}`;
+  // YouTube embeds fail on the 127.0.0.1 origin (error 150), so OBS URLs use localhost.
+  const loc = window.location;
+  const origin = loc.hostname === '127.0.0.1' ? `${loc.protocol}//localhost${loc.port ? `:${loc.port}` : ''}` : loc.origin;
+  return `${origin}${route}?profile=${encodeURIComponent(activeProfile.id)}&token=${tok}${extra}`;
 }
 
 function switchAlertTab(tabId = 'queue') {

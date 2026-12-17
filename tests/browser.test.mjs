@@ -322,7 +322,8 @@ cases.push({
     await page.screenshot({ path: path.join(evDir, '18-settings-currency-switcher-dark.png') });
     await page.selectOption('#setBaseCurSelect', 'EUR');
     await page.locator('#setBaseCurApplyBtn').click();
-    await page.waitForTimeout(350);
+    // Wait on the badge itself: the post-apply workspace re-hydrate can outlast a fixed sleep on a busy machine.
+    await page.waitForFunction(() => document.getElementById('setBaseCurBadge')?.textContent === 'EUR', null, { timeout: 5000 }).catch(() => {});
     eq(await page.locator('#setBaseCurBadge').textContent(), 'EUR', 'Applied EUR operating currency from Settings -> Currency & FX');
     await page.selectOption('#setBaseCurSelect', 'USD');
     await page.locator('#setBaseCurApplyBtn').click();
@@ -923,6 +924,7 @@ cases.push({
       });
     });
     await obs.goto(`${eng.base}/source/alerts?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}`, { waitUntil: 'domcontentloaded' });
+    eq(new URL(obs.url()).hostname, 'localhost', 'OBS URL on 127.0.0.1 follows redirect to localhost (YouTube error 150 fix)');
     const f1 = await obs.evaluate(() => window.__f1Alerts);
     eq(f1.htmlColor, 'rgba(0, 0, 0, 0)', '/source/alerts Frame-1 <html> is true alpha-0');
     eq(f1.bodyColor, 'rgba(0, 0, 0, 0)', '/source/alerts Frame-1 <body> is true alpha-0');
@@ -943,6 +945,7 @@ cases.push({
     await page.locator('[data-obs-tab="alerts"]').click();
     await page.waitForTimeout(400);
     assert((await page.locator('#obsAlertsUrlBox').textContent()).includes('/source/alerts'), 'OBS Alerts tab shows /source/alerts URL');
+    assert((await page.locator('#obsAlertsUrlBox').textContent()).startsWith('http://localhost:'), 'OBS Alerts URL uses localhost origin');
     assert((await page.locator('#obsMediaUrlBox').textContent()).includes('/source/mediashare'), 'OBS Alerts tab shows /source/mediashare URL');
     await page.waitForFunction(() => !document.getElementById('obsDotAlerts').hidden, null, { timeout: 4000 }).catch(() => {});
     await page.screenshot({ path: path.join(evDir, '34-obs-studio-alerts-dark.png') });

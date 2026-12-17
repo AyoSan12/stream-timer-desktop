@@ -104,12 +104,14 @@ function loadYouTubeApi() {
   if (!ytApiPromise) {
     ytApiPromise = new Promise((resolve, reject) => {
       const prev = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => { if (prev) prev(); resolve(window.YT); };
       const s = document.createElement('script');
       s.src = 'https://www.youtube.com/iframe_api';
-      s.onerror = () => reject(new Error('yt_api_failed'));
+      // Reset so a transient network failure does not block YouTube until the overlay reloads.
+      const fail = (msg) => { ytApiPromise = null; s.remove(); reject(new Error(msg)); };
+      const timer = setTimeout(() => fail('yt_api_timeout'), 8000);
+      window.onYouTubeIframeAPIReady = () => { clearTimeout(timer); if (prev) prev(); resolve(window.YT); };
+      s.onerror = () => { clearTimeout(timer); fail('yt_api_failed'); };
       document.head.appendChild(s);
-      setTimeout(() => reject(new Error('yt_api_timeout')), 8000);
     });
   }
   return ytApiPromise;
@@ -180,12 +182,16 @@ function buildMedia(cur, holder) {
         videoId: m.youtubeId,
         width: '100%',
         height: '100%',
-        playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, modestbranding: 1, enablejsapi: 1, start: Math.max(0, Number(m.startSec) || 0) },
+        playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, modestbranding: 1, enablejsapi: 1, origin: window.location.origin, start: Math.max(0, Number(m.startSec) || 0) },
         events: {
           onReady: (e) => {
             e.target.setVolume(Math.max(0, Math.min(100, Number(m.volume) || 0)));
             if (queue?.muted) e.target.mute();
             e.target.playVideo();
+          },
+          // Video ended before the paid duration: exit instead of holding YouTube's end screen.
+          onStateChange: (e) => {
+            if (e.data === 0 && shown === holder && !holder.leaving) leave(holder, { ack: MODE === 'alerts' || Boolean(cur.media) });
           },
           onError: () => mediaFailed(cur.itemId),
         },

@@ -780,6 +780,13 @@ const server = http.createServer(async (req, res) => {
       if (!target && url.searchParams.get('token')) {
         return sendJson(res, 401, { error: 'invalid_obs_token' });
       }
+      // YouTube embeds reject the 127.0.0.1 origin (error 150); send OBS browsers to localhost. Preview stays same-origin.
+      const hostHdr = String(req.headers.host || '').toLowerCase();
+      const accept = String(req.headers.accept || '').toLowerCase();
+      if (url.searchParams.get('preview') !== '1' && accept.includes('text/html') && (hostHdr === '127.0.0.1' || hostHdr.startsWith('127.0.0.1:'))) {
+        res.writeHead(302, { location: `http://localhost${hostHdr.slice('127.0.0.1'.length)}${req.url}`, 'cache-control': 'no-store' });
+        return res.end();
+      }
       const html = renderObsAlertsHtml(target, url, p === '/source/mediashare' ? 'mediashare' : 'alerts');
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',

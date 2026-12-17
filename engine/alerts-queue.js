@@ -23,6 +23,26 @@ function parseJson(s, fb) {
   try { return s ? JSON.parse(s) : fb; } catch { return fb; }
 }
 
+// v1.2.0 rows stored no media candidate; recover the original webhook body so Replay can see native mediashare fields.
+const cleanId = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 88) : '');
+function findRawPayloadForReplay(db, src) {
+  let rows;
+  try {
+    rows = db.prepare('SELECT payload_json, received_at_ms FROM raw_payload_log WHERE provider = ? AND ok = 1 ORDER BY received_at_ms DESC, rowid DESC LIMIT 50').all(String(src.provider || '').toLowerCase());
+  } catch { return null; }
+  const logs = rows.map((r) => ({ p: parseJson(r.payload_json, null), at: r.received_at_ms })).filter((r) => r.p && typeof r.p === 'object');
+  const prefix = `wh-${String(src.provider || '').toLowerCase()}-`;
+  const rawId = String(src.event_id || '').startsWith(prefix) ? String(src.event_id).slice(prefix.length) : '';
+  if (rawId) {
+    const hit = logs.find(({ p }) => [p.id, p.data?.id, p.event_id, p.message_id, p.transaction_id].some((v) => cleanId(v) === rawId));
+    if (hit) return hit.p;
+  }
+  const near = logs.find(({ p, at }) => Math.abs(at - src.created_at_ms) <= 5000
+    && Number(p.amount ?? p.data?.amount) === Number(src.gross_amount)
+    && (!src.message || String(p.message ?? p.data?.message ?? '') === src.message));
+  return near ? near.p : null;
+}
+
 export function readAlertConfig(db, baseCurrency = 'USD', ratesPerUsd = null) {
   const row = db.prepare('SELECT alert_json, mediashare_json FROM alert_config WHERE id = 1').get();
   const rates = ratesPerUsd || undefined;
@@ -398,7 +418,9 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
         if (busy) return { ok: true, duplicate: true, snapshot: snapshot(profileId) };
         const meta = parseJson(src.media_json, {}) || {};
         // Re-evaluate against current mediashare config (supports both saved candidates and older v1.2.0 rows).
-        const candidate = meta.candidate || meta.detected || detectMediaFromPayload(null, src.message || '').detected;
+        const rawPayload = meta.candidate || meta.detected ? null : findRawPayloadForReplay(ctx.db, src);
+        const candidate = meta.candidate || meta.detected || detectMediaFromPayload(rawPayload, src.message || '').detected;
+        const providerNsfw = Boolean(meta.providerNsfw) || (rawPayload ? isProviderNsfw(rawPayload) : false);
         let detected = candidate || null;
         let note = null;
         if (detected) {
@@ -415,7 +437,7 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
         ).run(
           `aq-replay-${crypto.randomUUID()}`, src.event_id, src.provider, src.gifter_name, src.gross_amount, src.currency,
           src.original_amount, src.original_cur, src.message, cleaned.slice(0, 500),
-          JSON.stringify({ detected, candidate: candidate || null, providerNsfw: Boolean(meta.providerNsfw), note, textHidden: Boolean(meta.textHidden && detected) }),
+          JSON.stringify({ detected, candidate: candidate || null, providerNsfw, note, textHidden: Boolean(meta.textHidden && detected) }),
           ctx.cfg.alert.textOnlyDurationSec * 1000, note, now,
         );
         kick(profileId);

@@ -899,6 +899,16 @@ cases.push({
     const ssrM = (await req(eng.base, `/source/mediashare?${qScoped}`)).data.toString('utf8');
     assert(ssrM.includes('data-bg="transparent"') && ssrM.includes('data-pos="center"') && ssrM.includes('"mode":"mediashare"'), '/source/mediashare SSR');
     eq((await req(eng.base, `/source/alerts?profile=${pid}&token=nope`)).status, 401, 'bad token rejected');
+    // OBS browsers on 127.0.0.1 are sent to localhost (YouTube error 150 on 127.0.0.1); preview stays same-origin
+    const html = { accept: 'text/html,application/xhtml+xml' };
+    for (const route of ['/source/alerts', '/source/mediashare']) {
+      const r302 = await fetch(`${eng.base}${route}?${qScoped}`, { headers: html, redirect: 'manual' });
+      eq(r302.status, 302, `${route} 127.0.0.1 HTML redirects`);
+      eq(r302.headers.get('location'), `http://localhost:${eng.port}${route}?${qScoped}`, `${route} redirect keeps port, path and query`);
+      eq(r302.headers.get('cache-control'), 'no-store', `${route} redirect not cached`);
+    }
+    eq((await fetch(`${eng.base}/source/alerts?${qScoped}&preview=1`, { headers: html, redirect: 'manual' })).status, 200, 'preview=1 never redirected');
+    eq((await fetch(`${eng.base}/source/alerts?profile=${pid}&token=nope`, { headers: html, redirect: 'manual' })).status, 401, 'bad token still 401 before redirect');
 
     // 11. .stbackup round-trip keeps alert_config, drops transient queue/log rows
     await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { alert: { animationIn: 'zoom-in', animationOut: 'slide-left', position: 'bottom-center' } } });
@@ -988,6 +998,27 @@ cases.push({
     eq(qNsfw.current.media, null, 'Tako _isNSFW blocked');
     eq(qNsfw.current.note, 'nsfw_blocked', 'nsfw_blocked reason set');
     eq(qNsfw.current.message, 'https://x.com/mock/status/100', 'original message preserved on NSFW fallback');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+
+    // Legacy v1.2.0 row (detected null, plain message) -> Smart Replay recovers native Tako YouTube from raw_payload_log
+    const legacyRaw = 'd9cf0bf6-0e00-40b6-a617-376290d1e877';
+    const pdb = new DatabaseSync(path.join(tmpDir, 'profiles', pid, 'profile.db'));
+    const t0 = Date.now() - 60_000;
+    pdb.prepare(`INSERT INTO raw_payload_log (log_id, provider, transport, ok, payload_json, received_at_ms) VALUES (?, 'tako', 'webhook', 1, ?, ?)`).run(
+      'pl-legacy-tako-1',
+      JSON.stringify({ id: legacyRaw, type: 'mediashare', amount: 50000, gifterName: 'Petani.Umbi.Jepang', message: 'Pagi pak', mediaType: 'youtube', mediaId: 'Yj50MLy0CWI', mediaStartTime: 0, gifUrl: null, _isNSFW: false }),
+      t0 - 20,
+    );
+    pdb.prepare(`INSERT INTO alert_queue (item_id, event_id, provider, gifter_name, gross_amount, currency, message, cleaned_message, media_json, duration_ms, status, created_at_ms, finished_at_ms)
+      VALUES (?, ?, 'tako', 'Petani.Umbi.Jepang', 50000, 'IDR', 'Pagi pak', 'Pagi pak', ?, 6000, 'done', ?, ?)`).run(
+      `aq-wh-tako-${legacyRaw}`, `wh-tako-${legacyRaw}`, JSON.stringify({ detected: null, note: null, textHidden: false, resolved: null }), t0, t0 + 6000,
+    );
+    pdb.close();
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'replay', itemId: `aq-wh-tako-${legacyRaw}` } });
+    const qLegacy = await waitFor((x) => x.current && x.current.gifterName === 'Petani.Umbi.Jepang', 'legacy Smart Replay playing');
+    eq(qLegacy.current.media && qLegacy.current.media.kind, 'youtube', 'legacy replay recovered YouTube from raw_payload_log');
+    eq(qLegacy.current.media.youtubeId, 'Yj50MLy0CWI', 'exact Tako mediaId replayed');
+    eq(qLegacy.current.message, 'Pagi pak', 'legacy message kept');
     await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
 
     // 12. Clear payload inspector
