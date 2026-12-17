@@ -3700,9 +3700,20 @@ function renderAlertControls() {
   $('alSoundResetBtn').hidden = !alert.customSoundExt;
 }
 
+const ALERT_NOTE_LABELS = {
+  below_min_amount: 'below media min',
+  source_disabled: 'source disabled',
+  mediashare_disabled: 'mediashare off',
+  nsfw_blocked: 'NSFW blocked',
+  ytdlp_not_installed: 'install yt-dlp',
+  media_error: 'media error',
+};
+
 function alertRowHtml(it, { actions = '' } = {}) {
   const media = it.mediaType ? ` · ${MEDIA_KIND_LABEL[it.mediaType] || it.mediaType}` : '';
-  const note = it.note && it.status !== 'done' ? ` · ${escHtml(String(it.note).replace(/_/g, ' '))}` : '';
+  const showNote = it.note && it.note !== 'watchdog' && (it.status !== 'done' || it.note !== 'done');
+  const noteLabel = showNote ? (ALERT_NOTE_LABELS[it.note] || String(it.note).replace(/_/g, ' ')) : '';
+  const note = noteLabel ? ` · ${escHtml(noteLabel)}` : '';
   return `<div class="al-row" data-item="${escHtml(it.itemId)}">
     <div class="al-row-main">
       <strong>${escHtml(it.gifterName)}</strong>

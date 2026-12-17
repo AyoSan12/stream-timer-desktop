@@ -11,7 +11,7 @@ import {
   buildDefaultAlertConfig, buildDefaultMediashareConfig, sanitizeAlertConfig,
   sanitizeMediashareConfig, platformDisplay, formatAlertSupportLine,
 } from './alerts-defaults.js';
-import { detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback } from './media-url.js';
+import { detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback, isProviderNsfw } from './media-url.js';
 import { formatGoalAmount } from './goals.js';
 import { convertCrossCurrency } from './fx.js';
 
@@ -115,6 +115,14 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     if (alert.showPayoutEquivalent && ctx.payout) {
       chips.push(`~ ${formatGoalAmount(convertCrossCurrency(item.grossAmount, item.currency, ctx.payout, ctx.fx.ratesPerUsd), ctx.payout, fmt)}`);
     }
+    const hasMedia = Boolean(
+      item.media
+      || ((item.status === 'pending' || item.status === 'prefetching') && item.meta.detected)
+      || (item.status === 'done' && item.meta.resolved && !item.meta.note && !item.errorReason),
+    );
+    const displayMessage = item.cleanedMessage || (!hasMedia ? item.message : '');
+    const rawNote = item.meta.note || item.errorReason || null;
+    const note = rawNote === 'watchdog' ? null : rawNote;
     return {
       itemId: item.itemId,
       eventId: item.eventId,
@@ -126,11 +134,11 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
       currency: item.currency,
       amountText,
       chips,
-      message: item.cleanedMessage,
+      message: displayMessage,
       supportLine: formatAlertSupportLine(alert.supportTemplate, { sender: item.gifterName, amount: amountText, platform: pd.label }),
       mediaType: item.meta.resolved?.kind || item.meta.detected?.sourceType || null,
       mediaSource: item.meta.detected?.sourceType || null,
-      note: item.meta.note || item.errorReason || null,
+      note,
       status: item.status,
       createdAtMs: item.createdAtMs,
       finishedAtMs: item.finishedAtMs,
@@ -203,6 +211,7 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     const textMs = alert.textOnlyDurationSec * 1000;
     const fallbackMs = mediashare.fallbackDurationSec * 1000;
     if (!item.meta.detected) return { media: null, durationMs: textMs, note: item.meta.note || null };
+    if (item.meta.providerNsfw && mediashare.blockNsfw) return { media: null, durationMs: textMs, note: 'nsfw_blocked', resolved: null };
     let resolved;
     try {
       resolved = await resolveCached(c, item);
@@ -321,27 +330,32 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
       const det = forceMedia
         ? { detected: forceMedia, cleanedMessage: cleanMessageUrls(message, forceMedia.rawUrl) }
         : detectMediaFromPayload(rawPayload, message);
-      let detected = det.detected;
+      const candidate = det.detected;
+      const providerNsfw = isProviderNsfw(rawPayload);
+      let detected = candidate;
       let note = null;
       if (detected) {
         const pre = calculateMediaPlayback({ media: detected, mediaKind: 'video', grossAmount, mediashareConfig: mediashare });
         if (!pre.allowMedia) { note = pre.reason; detected = null; }
       }
+      // Keep original message intact when media will not play (e.g. below_min_amount) so pop-up never renders blank text.
+      const finalCleaned = detected ? det.cleanedMessage : cleanMessageUrls(message, '');
       const alertOn = alert.enabled && Number(grossAmount) >= alert.minAmount;
-      if (!alertOn && !detected) return { enqueued: false, reason: alert.enabled ? 'below_alert_minimum' : 'alerts_disabled', mediaDetected: det.detected?.sourceType || null };
+      if (!alertOn && !detected) return { enqueued: false, reason: alert.enabled ? 'below_alert_minimum' : 'alerts_disabled', mediaDetected: candidate?.sourceType || null };
       const itemId = `aq-${String(eventId || crypto.randomUUID()).slice(0, 120)}`;
       const ins = ctx.db.prepare(
         `INSERT OR IGNORE INTO alert_queue (
           item_id, event_id, provider, gifter_name, gross_amount, currency, original_amount, original_cur,
-          message, cleaned_message, media_json, duration_ms, status, created_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+          message, cleaned_message, media_json, duration_ms, status, error_reason, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
       ).run(
         itemId, eventId || null, String(provider || 'Manual').slice(0, 40),
         String(payload.gifterName || 'Anonymous').slice(0, 120), Number(grossAmount) || 0, currency || ctx.base,
         Number.isFinite(Number(payload.originalAmount)) && payload.originalAmount !== null ? Number(payload.originalAmount) : null,
         typeof payload.originalCurrency === 'string' ? payload.originalCurrency.slice(0, 8) : null,
-        message.slice(0, 500), det.cleanedMessage.slice(0, 500),
-        JSON.stringify({ detected, note, textHidden: !alertOn }), alert.textOnlyDurationSec * 1000, nowMs(),
+        message.slice(0, 500), finalCleaned.slice(0, 500),
+        JSON.stringify({ detected, candidate, providerNsfw, note, textHidden: !alertOn }),
+        alert.textOnlyDurationSec * 1000, note, nowMs(),
       );
       if (ins.changes === 0) return { enqueued: false, reason: 'duplicate', itemId };
       kick(profileId);
@@ -383,15 +397,26 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
         const busy = src.event_id && ctx.db.prepare(`SELECT 1 FROM alert_queue WHERE event_id = ? AND status IN ('pending', 'prefetching', 'playing')`).get(src.event_id);
         if (busy) return { ok: true, duplicate: true, snapshot: snapshot(profileId) };
         const meta = parseJson(src.media_json, {}) || {};
+        // Re-evaluate against current mediashare config (supports both saved candidates and older v1.2.0 rows).
+        const candidate = meta.candidate || meta.detected || detectMediaFromPayload(null, src.message || '').detected;
+        let detected = candidate || null;
+        let note = null;
+        if (detected) {
+          const pre = calculateMediaPlayback({ media: detected, mediaKind: 'video', grossAmount: src.gross_amount, mediashareConfig: ctx.cfg.mediashare });
+          if (!pre.allowMedia) { note = pre.reason; detected = null; }
+        }
+        const cleaned = detected && !detected.fromStructured
+          ? cleanMessageUrls(src.message || '', detected.rawUrl)
+          : cleanMessageUrls(src.message || '', '');
         ctx.db.prepare(
           `INSERT INTO alert_queue (item_id, event_id, provider, gifter_name, gross_amount, currency, original_amount, original_cur,
-            message, cleaned_message, media_json, duration_ms, status, created_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+            message, cleaned_message, media_json, duration_ms, status, error_reason, created_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
         ).run(
           `aq-replay-${crypto.randomUUID()}`, src.event_id, src.provider, src.gifter_name, src.gross_amount, src.currency,
-          src.original_amount, src.original_cur, src.message, src.cleaned_message,
-          JSON.stringify({ detected: meta.detected || null, note: null, textHidden: Boolean(meta.textHidden && meta.detected) }),
-          src.duration_ms, now,
+          src.original_amount, src.original_cur, src.message, cleaned.slice(0, 500),
+          JSON.stringify({ detected, candidate: candidate || null, providerNsfw: Boolean(meta.providerNsfw), note, textHidden: Boolean(meta.textHidden && detected) }),
+          ctx.cfg.alert.textOnlyDurationSec * 1000, note, now,
         );
         kick(profileId);
         break;

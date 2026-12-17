@@ -294,7 +294,7 @@ function render() {
   if (remaining < 300) { if (MODE === 'alerts' || cur.media) post('/api/alerts/ack', { itemId: cur.itemId, outcome: 'done' }); return; }
   const holder = buildCard(cur);
   holder.hadMedia = Boolean(cur.media);
-  stage.appendChild(holder.el);
+  stage.replaceChildren(holder.el);
   shown = holder;
   playSound(cur);
   schedule(holder, cur);

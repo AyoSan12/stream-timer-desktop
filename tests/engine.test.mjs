@@ -913,6 +913,83 @@ cases.push({
     eq(impCfg.data.alert.position, 'bottom-center', 'imported position');
     await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: pid } });
 
+    // 11b. Tako native mediashare priority, below-min message preservation, Smart Replay, and _isNSFW guard
+    const takoLow = {
+      id: 'tako-low-x-1',
+      type: 'alert',
+      amount: 1000,
+      currency: null,
+      gifterName: 'TyoLow',
+      message: 'https://x.com/mock/status/100',
+      mediaType: null,
+      mediaId: null,
+      mediaStartTime: null,
+      gifUrl: null,
+      _isNSFW: false,
+    };
+    const rLow = await req(eng.base, `/api/ingest/tako/${integ.data.webhookSecret}`, { method: 'POST', body: takoLow });
+    eq(rLow.status, 200, 'Tako low-amount X alert accepted');
+    const qLow = await waitFor((x) => x.current && x.current.gifterName === 'TyoLow', 'Tako low-amount playing');
+    eq(qLow.current.media, null, 'below_min_amount blocks X media');
+    eq(qLow.current.note, 'below_min_amount', 'records below_min_amount');
+    eq(qLow.current.message, 'https://x.com/mock/status/100', 'preserves original message instead of blanking alert text');
+    const lowItemId = qLow.current.itemId;
+    await req(eng.base, `/api/alerts/ack?${qScoped}`, { method: 'POST', body: { itemId: lowItemId, outcome: 'done' } });
+    const qAfterLow = await waitFor((x) => x.recent.some((r) => r.itemId === lowItemId), 'low-amount moved to recent');
+    const lowRecent = qAfterLow.recent.find((r) => r.itemId === lowItemId);
+    eq(lowRecent.note, 'below_min_amount', 'below_min_amount stays visible in recent even when status is done');
+    eq(lowRecent.message, 'https://x.com/mock/status/100', 'original message stays visible in recent');
+
+    // Lower X minAmount to 1000 and Replay -> Smart Replay re-evaluates and plays the X video!
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { sources: { x: { minAmount: 1000 } } } } });
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'replay', itemId: lowItemId } });
+    const qReplayX = await waitFor((x) => x.current && x.current.gifterName === 'TyoLow' && x.current.media, 'Smart Replay plays X video');
+    eq(qReplayX.current.media.kind, 'video', 'Smart Replay resolved X video under updated minAmount');
+    eq(qReplayX.current.message, '', 'URL stripped cleanly when X video actually plays');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { sources: { x: { minAmount: 5000 } } } } });
+
+    // Tako native mediashare (YouTube) + X link in message -> prioritizes YouTube, never plays X!
+    const takoNativeMs = {
+      id: 'tako-ms-yt-vs-x-1',
+      type: 'mediashare',
+      amount: 10000,
+      currency: null,
+      gifterName: 'TyoMs',
+      message: 'https://x.com/mock/status/100',
+      mediaType: 'youtube',
+      mediaId: 'jGsmUJWVyTY',
+      mediaStartTime: 0,
+      gifUrl: null,
+      _isNSFW: false,
+    };
+    const rMs = await req(eng.base, `/api/ingest/tako/${integ.data.webhookSecret}`, { method: 'POST', body: takoNativeMs });
+    eq(rMs.status, 200, 'Tako native mediashare accepted');
+    const qMs = await waitFor((x) => x.current && x.current.gifterName === 'TyoMs', 'Tako native mediashare playing');
+    eq(qMs.current.media.kind, 'youtube', 'Tako native YouTube prioritized over X link in message');
+    eq(qMs.current.media.youtubeId, 'jGsmUJWVyTY', 'exact Tako YouTube ID played');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+
+    // Tako _isNSFW flag -> blocked before fetch and original message preserved
+    const takoNsfw = {
+      id: 'tako-nsfw-1',
+      type: 'alert',
+      amount: 10000,
+      currency: null,
+      gifterName: 'NsfwDonor',
+      message: 'https://x.com/mock/status/100',
+      mediaType: null,
+      mediaId: null,
+      gifUrl: null,
+      _isNSFW: true,
+    };
+    await req(eng.base, `/api/ingest/tako/${integ.data.webhookSecret}`, { method: 'POST', body: takoNsfw });
+    const qNsfw = await waitFor((x) => x.current && x.current.gifterName === 'NsfwDonor', 'Tako _isNSFW fallback');
+    eq(qNsfw.current.media, null, 'Tako _isNSFW blocked');
+    eq(qNsfw.current.note, 'nsfw_blocked', 'nsfw_blocked reason set');
+    eq(qNsfw.current.message, 'https://x.com/mock/status/100', 'original message preserved on NSFW fallback');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+
     // 12. Clear payload inspector
     eq((await req(eng.base, '/api/integrations/payload-logs', { method: 'DELETE' })).status, 200, 'clear logs');
     eq((await req(eng.base, '/api/integrations/payload-logs')).data.logs.length, 0, 'logs empty');

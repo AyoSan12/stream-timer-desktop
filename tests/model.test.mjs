@@ -20,7 +20,7 @@ import {
   computeGoalProgress,
   formatGoalAmount,
 } from '../engine/goals.js';
-import { detectMediaUrl, detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback } from '../engine/media-url.js';
+import { detectMediaUrl, detectMediaFromPayload, cleanMessageUrls, calculateMediaPlayback, isProviderNsfw } from '../engine/media-url.js';
 import {
   ALERT_ANIMATIONS_IN, ALERT_ANIMATIONS_OUT, PLATFORM_META_DISPLAY, platformDisplay, niceRoundedAmount,
   buildDefaultAlertConfig, buildDefaultMediashareConfig, sanitizeAlertConfig, sanitizeMediashareConfig, formatAlertSupportLine,
@@ -486,6 +486,38 @@ cases.push({
     eq(detectMediaFromPayload({ media: { video: { type: 'tiktok', id: '7234567890123' } } }, '').detected.sourceType, 'tiktok', 'trakteer tiktok');
     eq(detectMediaFromPayload({ media: { video: { type: 'tiktok', id: '1 --exec' } } }, '').detected, null, 'non-numeric tiktok id rejected');
     eq(detectMediaFromPayload({ media: { gif: 'https://media.giphy.com/media/abc/giphy.gif' } }, '').detected.sourceType, 'image', 'trakteer media.gif');
+    // Tako.id native flat mediashare priority over message X link (never play double!)
+    const takoMs = detectMediaFromPayload(
+      { type: 'mediashare', mediaType: 'youtube', mediaId: 'jGsmUJWVyTY', mediaStartTime: 15, gifUrl: null },
+      'https://x.com/duli_ii/status/2133539101047689506',
+    );
+    eq(takoMs.detected.sourceType, 'youtube', 'Tako mediashare prioritizes native YouTube over X link in message');
+    eq(takoMs.detected.canonicalId, 'jGsmUJWVyTY', 'Tako YouTube mediaId extracted');
+    eq(takoMs.detected.startSec, 15, 'Tako mediaStartTime extracted');
+    eq(takoMs.detected.fromStructured, true, 'Tako mediashare marked fromStructured');
+    eq(takoMs.cleanedMessage, 'https://x.com/duli_ii/status/2133539101047689506', 'message left intact when structured media wins');
+    const takoUnknownMs = detectMediaFromPayload(
+      { type: 'mediashare', mediaType: 'soundcloud', mediaId: 'abc999' },
+      'https://x.com/duli_ii/status/2133539101047689506',
+    );
+    eq(takoUnknownMs.detected, null, 'Tako mediashare with unknown mediaType never hijacks message X link');
+    const takoAlertX = detectMediaFromPayload(
+      { type: 'alert', mediaType: null, mediaId: null, gifUrl: null },
+      'https://x.com/sky_ana1220/status/2132466438669816261?s=19',
+    );
+    eq(takoAlertX.detected.sourceType, 'x', 'Tako alert with X link in message detects X');
+    const takoDummySample = detectMediaFromPayload(
+      { type: 'alert', mediaType: 'youtube', mediaId: 'feq17t5myJ0', gifUrl: 'https://media.giphy.com/media/3o7aDcz3uEu9Y8XUO4/giphy.gif' },
+      'Ini adalah pesan contoh!',
+    );
+    eq(takoDummySample.detected, null, 'Tako dashboard dummy test alert ignores sample mediaType/gifUrl');
+    const takoGif = detectMediaFromPayload(
+      { type: 'gif', mediaType: null, mediaId: null, gifUrl: 'https://media.giphy.com/media/abc/giphy.gif' },
+      'nice',
+    );
+    eq(takoGif.detected.sourceType, 'image', 'Tako gifUrl detected as image');
+    eq(isProviderNsfw({ _isNSFW: true }), true, 'Tako _isNSFW flag detected');
+    eq(isProviderNsfw({ _isNSFW: false }), false, 'non-NSFW flag');
     // Pricing (IDR defaults) and fixed image duration
     const ms = buildDefaultMediashareConfig('IDR');
     eq(ms.sources.x.minAmount, 5000, 'IDR min 5000');

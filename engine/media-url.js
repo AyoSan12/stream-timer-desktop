@@ -193,17 +193,112 @@ function detectStructured(container) {
   }
   return null;
 }
+function detectFlatProviderMedia(container) {
+  const evtType = typeof container.type === 'string' ? container.type.trim().toLowerCase() : '';
+  const mType = typeof container.mediaType === 'string' ? container.mediaType.trim().toLowerCase() : '';
+  const mId = typeof container.mediaId === 'string' || typeof container.mediaId === 'number' ? String(container.mediaId).trim() : '';
+  const gifUrl = typeof container.gifUrl === 'string' ? container.gifUrl.trim() : '';
+
+  // Tako dashboard "Test Webhook" sends type:"alert" with dummy mediaType + gifUrl together; ignore dummy fields.
+  const isTakoAlertSample = evtType === 'alert' && Boolean(mType) && Boolean(gifUrl);
+  if (isTakoAlertSample) {
+    return { hit: null, suppressMessageScan: false };
+  }
+
+  if (mType && mId && evtType !== 'alert') {
+    const startSec = Math.max(0, Math.floor(Number(container.mediaStartTime ?? container.mediaStart ?? 0) || 0));
+    const urlHit = detectMediaUrl(mId);
+    if (urlHit) {
+      return {
+        hit: { sourceType: urlHit.sourceType, rawUrl: urlHit.rawUrl, canonicalId: urlHit.canonicalId, startSec: startSec || urlHit.startSec, fromStructured: true },
+        suppressMessageScan: true,
+      };
+    }
+    if (mType === 'youtube' || mType === 'yt' || mType === 'youtube_shorts' || mType === 'shorts') {
+      if (/^[A-Za-z0-9_-]{11}$/.test(mId)) {
+        return {
+          hit: { sourceType: 'youtube', rawUrl: `https://www.youtube.com/watch?v=${mId}`, canonicalId: mId, startSec, fromStructured: true },
+          suppressMessageScan: true,
+        };
+      }
+    } else if (mType === 'tiktok' || mType === 'tt') {
+      if (/^\d{5,25}$/.test(mId)) {
+        return {
+          hit: { sourceType: 'tiktok', rawUrl: `https://www.tiktok.com/@/video/${mId}`, canonicalId: mId, startSec: 0, fromStructured: true },
+          suppressMessageScan: true,
+        };
+      }
+    } else if (mType === 'instagram' || mType === 'ig' || mType === 'instagram_reels' || mType === 'reels' || mType === 'reel') {
+      if (/^[A-Za-z0-9_-]{5,40}$/.test(mId)) {
+        return {
+          hit: { sourceType: 'instagram', rawUrl: `https://www.instagram.com/reel/${mId}/`, canonicalId: mId, startSec: 0, fromStructured: true },
+          suppressMessageScan: true,
+        };
+      }
+    } else if (mType === 'x' || mType === 'twitter') {
+      if (/^\d{5,25}$/.test(mId)) {
+        return {
+          hit: { sourceType: 'x', rawUrl: `https://x.com/i/status/${mId}`, canonicalId: mId, startSec: 0, fromStructured: true },
+          suppressMessageScan: true,
+        };
+      }
+    }
+    // Platform explicitly declared a mediashare payload even if mediaType/mediaId is unknown: never hijack with a message link.
+    if (evtType === 'mediashare') {
+      return { hit: null, suppressMessageScan: true };
+    }
+  }
+
+  if (gifUrl) {
+    const hit = detectMediaUrl(gifUrl);
+    if (hit) {
+      return {
+        hit: { sourceType: hit.sourceType, rawUrl: hit.rawUrl, canonicalId: hit.canonicalId, startSec: hit.startSec, fromStructured: true },
+        suppressMessageScan: true,
+      };
+    }
+    try {
+      const u = new URL(gifUrl);
+      if (u.protocol === 'https:') {
+        return {
+          hit: { sourceType: 'image', rawUrl: gifUrl, canonicalId: gifUrl, startSec: 0, fromStructured: true },
+          suppressMessageScan: true,
+        };
+      }
+    } catch { /* ignore invalid gifUrl */ }
+  }
+
+  return { hit: null, suppressMessageScan: evtType === 'mediashare' && Boolean(mType || mId) };
+}
+
+export function isProviderNsfw(rawPayload) {
+  if (!isPlainObject(rawPayload)) return false;
+  const d = isPlainObject(rawPayload.data) ? rawPayload.data : null;
+  return Boolean(rawPayload._isNSFW || rawPayload.isNsfw || rawPayload.nsfw || (d && (d._isNSFW || d.isNsfw || d.nsfw)));
+}
+
 export function detectMediaFromPayload(rawPayload, message = '') {
   const p = isPlainObject(rawPayload) ? rawPayload : {};
   const containers = [p];
   if (isPlainObject(p.data)) {
     containers.push(p.data);
   }
+  let suppressMessageScan = false;
   for (const container of containers) {
     const hit = detectStructured(container);
     if (hit) {
       return { detected: hit, cleanedMessage: cleanMessageUrls(message, '') };
     }
+    const flat = detectFlatProviderMedia(container);
+    if (flat.hit) {
+      return { detected: flat.hit, cleanedMessage: cleanMessageUrls(message, '') };
+    }
+    if (flat.suppressMessageScan) {
+      suppressMessageScan = true;
+    }
+  }
+  if (suppressMessageScan) {
+    return { detected: null, cleanedMessage: cleanMessageUrls(message, '') };
   }
   const hitB = detectMediaUrl(message);
   if (hitB) {
