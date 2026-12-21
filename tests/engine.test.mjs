@@ -1427,6 +1427,169 @@ cases.push({
   },
 });
 
+cases.push({
+  id: 'E14-mediashare-safety-shield-hold-blocklist-and-ai',
+  async fn() {
+    let aiModeReply = 'safe';
+    let aiCalls = 0;
+    const mockAiSrv = http.createServer((rq, rs) => {
+      if (rq.url !== '/chat/completions') { rs.writeHead(404); rs.end(); return; }
+      let body = '';
+      rq.on('data', (c) => { body += c; });
+      rq.on('end', () => {
+        aiCalls += 1;
+        if (aiModeReply === 'error') {
+          rs.writeHead(500, { 'content-type': 'application/json' });
+          rs.end(JSON.stringify({ error: 'upstream_500' }));
+          return;
+        }
+        const reply = aiModeReply === 'nsfw'
+          ? '{"verdict":"nsfw","confidence":0.96,"categories":["nudity"],"reason":"explicit visual"}'
+          : '{"verdict":"safe","confidence":0.98,"categories":[],"reason":"clean"}';
+        rs.writeHead(200, { 'content-type': 'application/json' });
+        rs.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
+      });
+    });
+    const mockFeedSrv = http.createServer((rq, rs) => {
+      rs.writeHead(200, { 'content-type': 'application/json' });
+      rs.end(JSON.stringify({ entries: [{ key: 'youtube:commBadVid9', reason: 'community_ban' }] }));
+    });
+    await new Promise((r) => mockAiSrv.listen(0, '127.0.0.1', r));
+    await new Promise((r) => mockFeedSrv.listen(0, '127.0.0.1', r));
+
+    const aiBase = `http://127.0.0.1:${mockAiSrv.address().port}`;
+    const feedUrl = `http://127.0.0.1:${mockFeedSrv.address().port}/feed.json`;
+    const safeDir = fs.mkdtempSync(path.join(tmpDir, 'safety-e14-'));
+    const engSafe = await startEngine({
+      STREAM_TIMER_DISABLE_RELAY: '1',
+      STREAM_TIMER_AI_SAFETY_BASE_URL: aiBase,
+      STREAM_TIMER_MEDIA_ALLOW_LOOPBACK: '1',
+    }, safeDir);
+
+    try {
+      const prof = await req(engSafe.base, '/api/profiles', {
+        method: 'POST',
+        body: { name: 'SafeStreamer', baseCurrency: 'USD', streamPlatforms: ['youtube'], donationPlatforms: ['tako'] },
+      });
+      eq(prof.status, 200, 'Safety profile created');
+      const pid = prof.data.profile.id;
+
+      const waitQ = async (pred, label) => {
+        for (let i = 0; i < 40; i += 1) {
+          const snap = (await req(engSafe.base, '/api/alerts/queue')).data;
+          if (pred(snap)) return snap;
+          await new Promise((r) => setTimeout(r, 70));
+        }
+        throw new Error(`Timeout waiting for ${label}`);
+      };
+
+      // 1. Hold Mode = 'all': text-only plays immediately, media is held until approved
+      await req(engSafe.base, '/api/alerts/config', {
+        method: 'PUT',
+        body: { mediashare: { safety: { holdMode: 'all', blocklistEnabled: true, aiEnabled: false } } },
+      });
+      const txtRes = await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'alert', gifterName: 'TextDonor', message: 'Hi!' } });
+      eq(txtRes.status, 200, 'text alert enqueued');
+      const qTxt = await waitQ((s) => s.current?.gifterName === 'TextDonor', 'text alert playing immediately');
+      await req(engSafe.base, '/api/alerts/ack', { method: 'POST', body: { itemId: qTxt.current.itemId, outcome: 'done' } });
+
+      const holdRes = await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'media', gifterName: 'HoldDonor', mediaUrl: 'https://x.com/mock/status/100' } });
+      eq(holdRes.data.held, true, 'media held on enqueue');
+      const qHeld = await waitQ((s) => s.heldCount === 1, 'held list populated');
+      eq(qHeld.current, null, 'held media does not auto-play');
+
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'approve', itemId: holdRes.data.itemId } });
+      const qApproved = await waitQ((s) => s.current?.gifterName === 'HoldDonor' && s.current.media, 'approved media plays');
+      eq(qApproved.current.media.kind, 'video', 'approved X video playing');
+
+      // 2. Panic Block URL while playing -> skips, adds to local blocklist, and blocks repeat URL
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'block_media', itemId: qApproved.current.itemId } });
+      await waitQ((s) => !s.current, 'blocked current item stopped');
+      const repeatRes = await req(engSafe.base, '/api/alerts/test', {
+        method: 'POST',
+        body: { kind: 'media', gifterName: 'RepeatBad', message: 'watch this', mediaUrl: 'https://x.com/mock/status/100' },
+      });
+      eq(repeatRes.data.note, 'blocklist_blocked', 'repeat blocked URL rejected');
+      const qRep = await waitQ((s) => s.current?.gifterName === 'RepeatBad', 'blocked repeat falls back to text');
+      eq(qRep.current.media, null, 'blocked repeat has no media');
+      eq(qRep.current.message, 'watch this', 'blocked URL stripped from display message');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'skip' } });
+
+      // 3. Reject held media -> plays text alert only without leaking URL
+      const rejRes = await req(engSafe.base, '/api/alerts/test', {
+        method: 'POST',
+        body: { kind: 'media', gifterName: 'RejDonor', message: 'check', mediaUrl: 'https://x.com/mock/status/200' },
+      });
+      await waitQ((s) => s.heldCount === 1, 'second media held');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'reject_media', itemId: rejRes.data.itemId } });
+      const qRej = await waitQ((s) => s.current?.gifterName === 'RejDonor', 'rejected item plays text-only');
+      eq(qRej.current.media, null, 'rejected media stripped');
+      eq(qRej.current.message, 'check', 'rejected URL stripped from message');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'skip' } });
+
+      // 4. Community blocklist sync
+      const syncOut = await req(engSafe.base, '/api/alerts/safety/blocklist/sync', { method: 'POST', body: { feedUrl } });
+      eq(syncOut.status, 200, 'community feed sync 200');
+      eq(syncOut.data.communityCount, 1, '1 community entry synced');
+      const commHit = await req(engSafe.base, '/api/alerts/test', {
+        method: 'POST',
+        body: { kind: 'media', gifterName: 'CommBad', message: 'bad yt', mediaUrl: 'https://www.youtube.com/watch?v=commBadVid9' },
+      });
+      eq(commHit.data.note, 'blocklist_blocked', 'community blocklist blocks matching YouTube ID');
+      await waitQ((s) => s.current?.gifterName === 'CommBad', 'community blocked falls back to text');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'skip' } });
+
+      // 5. BYOK AI Pre-Screen: secret hygiene + Safe -> Play, NSFW + Hold -> Held, NSFW + Block -> Text, Error + Hold -> Held
+      const secretVal = 'sk-or-secret-test-99998888';
+      const secPut = await req(engSafe.base, '/api/alerts/safety/secret', { method: 'PUT', body: { apiKey: secretVal } });
+      eq(secPut.data.hasApiKey, true, 'API key saved');
+      assert(!JSON.stringify(secPut.data).includes(secretVal), 'API key never returned in secret PUT');
+
+      const stRes = await req(engSafe.base, '/api/alerts/safety/status');
+      assert(!JSON.stringify(stRes.data).includes(secretVal), 'API key never returned in safety status');
+      const bkRes = await req(engSafe.base, `/api/profiles/${pid}/backup`);
+      assert(!JSON.stringify(bkRes.data).includes(secretVal), 'API key never exported in .stbackup');
+
+      await req(engSafe.base, '/api/alerts/config', {
+        method: 'PUT',
+        body: { mediashare: { safety: { holdMode: 'off', aiEnabled: true, aiMode: 'simple', aiPreset: 'openrouter', aiOnFlag: 'hold', aiOnError: 'hold' } } },
+      });
+
+      const testAi = await req(engSafe.base, '/api/alerts/safety/test-ai', { method: 'POST', body: {} });
+      eq(testAi.status, 200, 'test-ai succeeded against mock AI');
+
+      aiModeReply = 'safe';
+      await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'media', gifterName: 'AiSafe', mediaUrl: 'https://x.com/mock/status/200' } });
+      const qAiSafe = await waitQ((s) => s.current?.gifterName === 'AiSafe' && s.current.media, 'AI safe plays');
+      eq(qAiSafe.current.media.kind, 'images', 'AI safe X photos played');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'skip' } });
+
+      aiModeReply = 'nsfw';
+      await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'media', gifterName: 'AiHold', mediaUrl: 'https://x.com/mock/status/200' } });
+      const qAiHold = await waitQ((s) => s.held.some((h) => h.gifterName === 'AiHold'), 'AI NSFW held for review');
+      eq(qAiHold.held.find((h) => h.gifterName === 'AiHold').review.aiVerdict, 'nsfw', 'AI verdict recorded on held item');
+
+      await req(engSafe.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { safety: { aiOnFlag: 'block' } } } });
+      await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'media', gifterName: 'AiBlock', mediaUrl: 'https://x.com/mock/status/200' } });
+      const qAiBlock = await waitQ((s) => s.current?.gifterName === 'AiBlock', 'AI NSFW auto-blocked to text');
+      eq(qAiBlock.current.media, null, 'AI auto-block strips media');
+      eq(qAiBlock.current.note, 'ai_blocked', 'ai_blocked note recorded');
+      await req(engSafe.base, '/api/alerts/control', { method: 'POST', body: { action: 'skip' } });
+
+      aiModeReply = 'error';
+      await req(engSafe.base, '/api/alerts/test', { method: 'POST', body: { kind: 'media', gifterName: 'AiErr', mediaUrl: 'https://x.com/mock/status/200' } });
+      const qAiErr = await waitQ((s) => s.held.some((h) => h.gifterName === 'AiErr'), 'AI 500 fail-safes to Hold');
+      eq(qAiErr.held.find((h) => h.gifterName === 'AiErr').review.reason, 'ai_error', 'ai_error reason recorded');
+      assert(aiCalls >= 4, 'AI endpoint was invoked');
+    } finally {
+      try { engSafe.child.kill(); } catch { /* already exited */ }
+      mockAiSrv.close();
+      mockFeedSrv.close();
+    }
+    return { holdMode: true, blocklist: true, aiSafety: true, secretHygiene: true };
+  },
+});
+
 try {
   const results = await runCases(cases);
   console.log(JSON.stringify(summarize(results)));

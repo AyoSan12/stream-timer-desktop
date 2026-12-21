@@ -1,6 +1,14 @@
 // alerts-defaults.js - default alert and mediashare configuration
 // Pure ES module with no I/O - defaults, sanitizers, and formatting helpers
 import { BASELINE_RATES_PER_USD, convertCrossCurrency, roundCurrency } from './fx.js';
+import {
+  SAFETY_HOLD_MODES,
+  AI_SAFETY_MODES,
+  AI_SAFETY_SENSITIVITIES,
+  AI_SAFETY_FLAG_ACTIONS,
+  AI_SAFETY_ERROR_ACTIONS,
+  AI_SAFETY_PRESETS,
+} from './media-safety.js';
 
 export const ALERT_ANIMATIONS_IN = ['slide-up', 'slide-down', 'slide-left', 'slide-right', 'fade', 'spring-pop', 'zoom-in'];
 export const ALERT_ANIMATIONS_OUT = ['fade', 'slide-down', 'slide-up', 'slide-left', 'slide-right', 'zoom-out'];
@@ -157,6 +165,20 @@ export function buildDefaultMediashareConfig(baseCurrency = 'USD', rates = BASEL
       tiktok: makeSource(false),
       instagram: makeSource(false),
       image: makeSource(true)
+    },
+    safety: {
+      holdMode: 'off',
+      holdSources: { x: true, youtube: false, tiktok: true, instagram: true, image: true },
+      blocklistEnabled: true,
+      communityFeedUrl: '',
+      aiEnabled: false,
+      aiMode: 'simple',
+      aiPreset: 'openrouter',
+      aiBaseUrl: AI_SAFETY_PRESETS.openrouter.baseUrl,
+      aiModel: AI_SAFETY_PRESETS.openrouter.defaultModel,
+      aiSensitivity: 'balanced',
+      aiOnFlag: 'hold',
+      aiOnError: 'hold'
     }
   };
 }
@@ -219,13 +241,51 @@ export function sanitizeMediashareConfig(raw, base) {
       volume: clampInt(ss.volume, bs.volume, 0, 100)
     };
   }
+  const rawSafety = isObject(s.safety) ? s.safety : {};
+  const baseSafety = isObject(b.safety) ? b.safety : defaults.safety;
+  const baseHoldSources = isObject(baseSafety.holdSources) ? baseSafety.holdSources : defaults.safety.holdSources;
+  const rawHoldSources = isObject(rawSafety.holdSources) ? rawSafety.holdSources : {};
+  const holdSources = {};
+  for (const key of MEDIA_SOURCES) {
+    holdSources[key] = typeof rawHoldSources[key] === 'boolean' ? rawHoldSources[key] : Boolean(baseHoldSources[key]);
+  }
+  const aiPreset = Object.prototype.hasOwnProperty.call(AI_SAFETY_PRESETS, rawSafety.aiPreset)
+    ? rawSafety.aiPreset
+    : (Object.prototype.hasOwnProperty.call(AI_SAFETY_PRESETS, baseSafety.aiPreset) ? baseSafety.aiPreset : 'openrouter');
+  const presetMeta = AI_SAFETY_PRESETS[aiPreset];
+  const sanitizeHttpUrl = (v, fb) => {
+    if (typeof v !== 'string') return fb;
+    const t = v.trim().replace(/\/+$/, '').slice(0, 300);
+    if (!t) return '';
+    return /^https?:\/\/.+/i.test(t) ? t : fb;
+  };
+  const aiBaseUrl = rawSafety.aiBaseUrl !== undefined
+    ? sanitizeHttpUrl(rawSafety.aiBaseUrl, baseSafety.aiBaseUrl)
+    : (rawSafety.aiPreset && presetMeta.id !== 'custom' ? presetMeta.baseUrl : baseSafety.aiBaseUrl);
+  const aiModelRaw = typeof rawSafety.aiModel === 'string' ? rawSafety.aiModel.trim().slice(0, 120) : '';
+  const aiModel = aiModelRaw || (rawSafety.aiPreset && presetMeta.defaultModel ? presetMeta.defaultModel : baseSafety.aiModel);
+
   return {
     enabled: typeof s.enabled === 'boolean' ? s.enabled : b.enabled,
     playHighestFirst: typeof s.playHighestFirst === 'boolean' ? s.playHighestFirst : b.playHighestFirst,
     fallbackDurationSec: clampInt(s.fallbackDurationSec, b.fallbackDurationSec, 3, 30),
     blockNsfw: typeof s.blockNsfw === 'boolean' ? s.blockNsfw : b.blockNsfw,
     showMediaProgressBar: typeof s.showMediaProgressBar === 'boolean' ? s.showMediaProgressBar : b.showMediaProgressBar,
-    sources: sources
+    sources: sources,
+    safety: {
+      holdMode: SAFETY_HOLD_MODES.includes(rawSafety.holdMode) ? rawSafety.holdMode : baseSafety.holdMode,
+      holdSources,
+      blocklistEnabled: typeof rawSafety.blocklistEnabled === 'boolean' ? rawSafety.blocklistEnabled : baseSafety.blocklistEnabled,
+      communityFeedUrl: sanitizeHttpUrl(rawSafety.communityFeedUrl, baseSafety.communityFeedUrl),
+      aiEnabled: typeof rawSafety.aiEnabled === 'boolean' ? rawSafety.aiEnabled : baseSafety.aiEnabled,
+      aiMode: AI_SAFETY_MODES.includes(rawSafety.aiMode) ? rawSafety.aiMode : baseSafety.aiMode,
+      aiPreset,
+      aiBaseUrl,
+      aiModel,
+      aiSensitivity: AI_SAFETY_SENSITIVITIES.includes(rawSafety.aiSensitivity) ? rawSafety.aiSensitivity : baseSafety.aiSensitivity,
+      aiOnFlag: AI_SAFETY_FLAG_ACTIONS.includes(rawSafety.aiOnFlag) ? rawSafety.aiOnFlag : baseSafety.aiOnFlag,
+      aiOnError: AI_SAFETY_ERROR_ACTIONS.includes(rawSafety.aiOnError) ? rawSafety.aiOnError : baseSafety.aiOnError
+    }
   };
 }
 

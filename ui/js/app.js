@@ -3668,7 +3668,9 @@ function switchAlertTab(tabId = 'queue') {
   $('alertPanelQueue').hidden = tabId !== 'queue';
   $('alertPanelPopup').hidden = tabId !== 'popup';
   $('alertPanelMedia').hidden = tabId !== 'media';
+  if ($('alertPanelSafety')) $('alertPanelSafety').hidden = tabId !== 'safety';
   if (tabId === 'popup') ensurePreviewFrame('alPreviewFrame');
+  if (tabId === 'safety') loadSafetyStatus();
   renderMiniPlayer();
 }
 
@@ -3710,7 +3712,7 @@ function postAlertPreview({ animate = false, replay = false } = {}) {
 }
 
 function setAlertSavedPill(state) {
-  for (const id of ['alSavedPill', 'alMsSavedPill']) {
+  for (const id of ['alSavedPill', 'alMsSavedPill', 'sfSavedPill']) {
     const el = $(id);
     if (!el) continue;
     el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
@@ -3724,6 +3726,13 @@ function scheduleAlertSave(section, patch) {
     for (const [k, v] of Object.entries(patch.sources)) {
       alertPatch.mediashare.sources[k] = { ...(alertPatch.mediashare.sources[k] || {}), ...v };
     }
+  } else if (section === 'mediashare' && patch.safety) {
+    const curSf = alertPatch.mediashare.safety || {};
+    const nextSf = { ...curSf, ...patch.safety };
+    if (patch.safety.holdSources) {
+      nextSf.holdSources = { ...(curSf.holdSources || {}), ...patch.safety.holdSources };
+    }
+    alertPatch.mediashare.safety = nextSf;
   } else {
     Object.assign(alertPatch[section], patch);
   }
@@ -3772,6 +3781,13 @@ function renderAlertControls() {
   $('alPayoutWrap').hidden = !activeProfile?.payoutCurrency;
   $('alSoundName').textContent = alert.customSoundExt ? `Custom sound (.${alert.customSoundExt})` : 'Built-in Chime';
   $('alSoundResetBtn').hidden = !alert.customSoundExt;
+
+  const sf = mediashare.safety || {};
+  document.querySelectorAll('[data-sf]').forEach((el) => setFieldValue(el, sf[el.dataset.sf]));
+  document.querySelectorAll('[data-sf-src]').forEach((el) => setFieldValue(el, sf.holdSources?.[el.dataset.sfSrc]));
+  if ($('sfHoldSourcesWrap')) $('sfHoldSourcesWrap').hidden = sf.holdMode !== 'sources';
+  document.querySelectorAll('[data-sf-mode]').forEach((b) => b.classList.toggle('active', b.dataset.sfMode === (sf.aiMode || 'simple')));
+  if ($('sfAdvWrap')) $('sfAdvWrap').hidden = (sf.aiMode || 'simple') !== 'advanced' && sf.aiPreset !== 'custom';
 }
 
 const ALERT_NOTE_LABELS = {
@@ -3779,9 +3795,45 @@ const ALERT_NOTE_LABELS = {
   source_disabled: 'source disabled',
   mediashare_disabled: 'mediashare off',
   nsfw_blocked: 'NSFW blocked',
+  blocklist_blocked: 'blocklist blocked',
+  ai_blocked: 'AI blocked',
+  rejected_by_moderator: 'rejected to text',
+  blocked_media: 'URL blocked',
   ytdlp_not_installed: 'install yt-dlp',
   media_error: 'media error',
 };
+
+let safetyStatusCache = null;
+
+function renderSafetyStatus(st) {
+  if (!st) return;
+  safetyStatusCache = st;
+  if ($('sfApiKeyStatus')) {
+    $('sfApiKeyStatus').textContent = st.hasApiKey ? `Saved (${st.apiKeyMasked})` : 'No key saved';
+    $('sfApiKeyStatus').className = st.hasApiKey ? 'pill pill-ok' : 'pill';
+  }
+  if ($('sfSyncMeta')) {
+    const cnt = st.syncMeta?.communityCount ?? st.communityCount ?? 0;
+    const when = st.syncMeta?.lastSyncedAtMs ? ` · synced ${new Date(st.syncMeta.lastSyncedAtMs).toLocaleTimeString()}` : '';
+    const err = st.syncMeta?.lastError ? ` · error: ${st.syncMeta.lastError}` : '';
+    $('sfSyncMeta').textContent = `${cnt} community entries${when}${err}`;
+  }
+  const box = $('sfBlockList');
+  if (box) {
+    const entries = Array.isArray(st.localEntries) ? st.localEntries : [];
+    box.innerHTML = entries.length
+      ? entries.map((e) => `<div class="sf-block-row">
+          <span class="sf-block-key" title="${escHtml(e.rawUrl || e.key)}">${escHtml(e.rawUrl || e.key)}</span>
+          <button type="button" class="btn btn-link btn-sm" data-sf-unblock="${escHtml(e.hash)}">Remove</button>
+        </div>`).join('')
+      : '<div class="al-empty">No blocked URLs yet.</div>';
+  }
+}
+
+async function loadSafetyStatus() {
+  const r = await api('/api/alerts/safety/status');
+  if (r.ok && r.data) renderSafetyStatus(r.data);
+}
 
 function alertRowHtml(it, { actions = '' } = {}) {
   const media = it.mediaType ? ` · ${MEDIA_KIND_LABEL[it.mediaType] || it.mediaType}` : '';
@@ -3904,6 +3956,7 @@ function renderAlertsQueue() {
   if ($('alStopBtn')) $('alStopBtn').disabled = !q.current && q.paused;
   if ($('alRestartBtn')) $('alRestartBtn').disabled = !q.current;
   $('alSkipBtn').disabled = !q.current;
+  if ($('alBlockNowBtn')) $('alBlockNowBtn').hidden = !q.current?.canBlock;
   $('alClearBtn').disabled = q.pendingCount === 0;
   const vol = Number.isFinite(Number(q.volume)) ? Number(q.volume) : 75;
   if ($('alVolSlider') && document.activeElement !== $('alVolSlider')) $('alVolSlider').value = String(vol);
@@ -3937,6 +3990,37 @@ function renderAlertsQueue() {
     renderAlertNowProgress();
   }
 
+  const held = Array.isArray(q.held) ? q.held : [];
+  if ($('navAlertsReviewBadge')) {
+    $('navAlertsReviewBadge').hidden = held.length === 0;
+    $('navAlertsReviewBadge').textContent = String(held.length);
+  }
+  if ($('alReviewCard')) {
+    $('alReviewCard').hidden = held.length === 0;
+    if ($('alReviewCount')) $('alReviewCount').textContent = String(held.length);
+    if ($('alReviewList')) {
+      $('alReviewList').innerHTML = held.map((it) => {
+        const aiTag = it.review?.aiVerdict ? ` · AI: ${escHtml(it.review.aiVerdict)}${it.review.aiReason ? ` (${escHtml(it.review.aiReason)})` : ''}` : '';
+        const thumb = it.previewThumb
+          ? `<img class="al-review-thumb" src="${escHtml(it.previewThumb)}" alt="">`
+          : `<span class="helper-text">${escHtml(it.mediaSource || 'media')}</span>`;
+        return `<div class="al-review-item" data-item="${escHtml(it.itemId)}">
+          <div class="al-review-thumb-wrap">${thumb}</div>
+          <div class="al-row-main">
+            <strong>${escHtml(it.gifterName)} · ${escHtml(it.amountText)}</strong>
+            <span class="al-row-sub"><span class="al-badge is-light"><i style="background:${escHtml(it.platformDot)}"></i>${escHtml(it.platformLabel)}</span> · ${escHtml(it.mediaSource || 'media')}${aiTag}${it.message ? ` · ${escHtml(it.message)}` : ''}</span>
+          </div>
+          <div class="btn-row">
+            ${it.previewThumb ? `<button type="button" class="btn btn-pill btn-sm" data-al-peek="${escHtml(it.itemId)}">Peek</button>` : ''}
+            <button type="button" class="btn btn-primary btn-pill btn-sm" data-al-approve="${escHtml(it.itemId)}">Approve</button>
+            <button type="button" class="btn btn-pill btn-sm" data-al-reject="${escHtml(it.itemId)}">Text Only</button>
+            <button type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" data-al-block="${escHtml(it.itemId)}">Block URL</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+  }
+
   $('alUpNextCount').textContent = String(q.pendingCount);
   $('alUpNextList').innerHTML = q.pending.length
     ? q.pending.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-remove="${escHtml(it.itemId)}" aria-label="Remove ${escHtml(it.gifterName)} from queue">Remove</button>` })).join('')
@@ -3961,6 +4045,7 @@ async function loadAlerts() {
   renderAlertControls();
   renderAlertsQueue();
   postAlertPreview();
+  loadSafetyStatus();
 }
 
 function ingestAlertsQueue(q) {
@@ -4040,8 +4125,111 @@ function bindAlertsEvents() {
   $('alStopBtn')?.addEventListener('click', () => alertControl('stop'));
   $('alRestartBtn')?.addEventListener('click', () => alertControl('restart'));
   $('alSkipBtn').addEventListener('click', () => alertControl('skip'));
+  $('alBlockNowBtn')?.addEventListener('click', () => alertControl('block_media'));
   $('alMuteBtn').addEventListener('click', () => alertControl(alertsQ?.muted ? 'unmute' : 'mute'));
   $('alClearBtn').addEventListener('click', () => alertControl('clear'));
+  $('alReviewList')?.addEventListener('click', async (e) => {
+    const peek = e.target.closest('[data-al-peek]');
+    if (peek) {
+      const img = peek.closest('.al-review-item')?.querySelector('.al-review-thumb');
+      if (img) {
+        const unblurred = img.classList.toggle('is-unblurred');
+        peek.textContent = unblurred ? 'Blur' : 'Peek';
+      }
+      return;
+    }
+    const appB = e.target.closest('[data-al-approve]');
+    if (appB) { await alertControl('approve', appB.dataset.alApprove); showToast('Approved to play'); return; }
+    const rejB = e.target.closest('[data-al-reject]');
+    if (rejB) { await alertControl('reject_media', rejB.dataset.alReject); showToast('Playing as text alert only'); return; }
+    const blkB = e.target.closest('[data-al-block]');
+    if (blkB) { await alertControl('block_media', blkB.dataset.alBlock); loadSafetyStatus(); showToast('Media URL blocked'); }
+  });
+  document.querySelectorAll('[data-sf]').forEach((el) => {
+    el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => {
+      const key = el.dataset.sf;
+      const val = readAlertField(el);
+      if (val === undefined) return;
+      const patch = { [key]: val };
+      if (alertsCfg?.mediashare?.safety) {
+        alertsCfg.mediashare.safety[key] = val;
+        if (key === 'aiPreset') {
+          const PRESETS = {
+            openrouter: ['https://openrouter.ai/api/v1', 'meta/muse-ember-1.1'],
+            gemini: ['https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash-lite'],
+            openai: ['https://api.openai.com/v1', 'gpt-4o-mini'],
+          };
+          if (PRESETS[val]) {
+            patch.aiBaseUrl = PRESETS[val][0];
+            patch.aiModel = PRESETS[val][1];
+            alertsCfg.mediashare.safety.aiBaseUrl = patch.aiBaseUrl;
+            alertsCfg.mediashare.safety.aiModel = patch.aiModel;
+          }
+        }
+      }
+      renderAlertControls();
+      scheduleAlertSave('mediashare', { safety: patch });
+    });
+  });
+  document.querySelectorAll('[data-sf-src]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const src = el.dataset.sfSrc;
+      const val = Boolean(el.checked);
+      if (alertsCfg?.mediashare?.safety?.holdSources) alertsCfg.mediashare.safety.holdSources[src] = val;
+      scheduleAlertSave('mediashare', { safety: { holdSources: { [src]: val } } });
+    });
+  });
+  document.querySelectorAll('[data-sf-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const mode = b.dataset.sfMode;
+      if (alertsCfg?.mediashare?.safety) alertsCfg.mediashare.safety.aiMode = mode;
+      renderAlertControls();
+      scheduleAlertSave('mediashare', { safety: { aiMode: mode } });
+    });
+  });
+  $('sfApiKeySaveBtn')?.addEventListener('click', async () => {
+    const val = ($('sfApiKeyIn')?.value || '').trim();
+    if (!val) { showToast('Paste an API key first'); return; }
+    const r = await api('/api/alerts/safety/secret', { method: 'PUT', body: { apiKey: val } });
+    if (r.ok && r.data) {
+      $('sfApiKeyIn').value = '';
+      await loadSafetyStatus();
+      showToast('API key saved locally');
+    }
+  });
+  $('sfApiKeyClearBtn')?.addEventListener('click', async () => {
+    const r = await api('/api/alerts/safety/secret', { method: 'PUT', body: { clear: true } });
+    if (r.ok) { await loadSafetyStatus(); showToast('API key cleared'); }
+  });
+  $('sfTestAiBtn')?.addEventListener('click', async () => {
+    $('sfTestAiBtn').disabled = true;
+    const r = await api('/api/alerts/safety/test-ai', { method: 'POST', body: {} });
+    $('sfTestAiBtn').disabled = false;
+    showToast(r.ok ? `AI connected (${r.data.model} · ${r.data.latencyMs} ms)` : `AI test failed: ${r.data?.error || 'error'}`);
+  });
+  $('sfBlockAddBtn')?.addEventListener('click', async () => {
+    const url = ($('sfBlockUrlIn')?.value || '').trim();
+    if (!url) return;
+    const r = await api('/api/alerts/safety/blocklist', { method: 'POST', body: { url } });
+    if (r.ok && r.data) {
+      $('sfBlockUrlIn').value = '';
+      renderSafetyStatus({ ...safetyStatusCache, ...r.data });
+      showToast('URL added to local blocklist');
+    } else showToast('Enter a valid media URL');
+  });
+  $('sfBlockList')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sf-unblock]');
+    if (!b) return;
+    const r = await api(`/api/alerts/safety/blocklist/${encodeURIComponent(b.dataset.sfUnblock)}`, { method: 'DELETE' });
+    if (r.ok && r.data) { renderSafetyStatus({ ...safetyStatusCache, ...r.data }); showToast('Removed from blocklist'); }
+  });
+  $('sfSyncBtn')?.addEventListener('click', async () => {
+    $('sfSyncBtn').disabled = true;
+    const r = await api('/api/alerts/safety/blocklist/sync', { method: 'POST', body: { feedUrl: $('sfFeedUrlIn')?.value || '' } });
+    $('sfSyncBtn').disabled = false;
+    if (r.data) renderSafetyStatus({ ...safetyStatusCache, ...r.data });
+    showToast(r.ok ? `Synced ${r.data.communityCount} community entries` : `Sync failed: ${r.data?.error || 'error'}`);
+  });
   $('alVolSlider')?.addEventListener('input', (e) => handleLiveVolumeInput(e.target.value));
   $('mpInfoBtn')?.addEventListener('click', () => { switchView('alerts'); switchAlertTab('queue'); });
   $('mpPauseBtn')?.addEventListener('click', () => alertControl(alertsQ?.paused ? 'resume' : 'pause'));

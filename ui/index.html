@@ -311,6 +311,7 @@
           <button type="button" id="nav-alerts" class="nav-btn" role="tab" aria-selected="false" data-view="alerts" title="Alerts &amp; Mediashare">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5V8.3a4.5 4.5 0 0 1 9 0v4.2l1.3 1.5H3.2z"/><path d="M7.4 15.6a1.8 1.8 0 0 0 3.2 0"/></svg>
             <span class="nav-label" data-i18n="nav.alerts">Alerts &amp; Mediashare</span>
+            <span id="navAlertsReviewBadge" class="nav-badge" hidden>0</span>
           </button>
         </div>
 
@@ -779,6 +780,7 @@
           <button type="button" class="seg-btn active" data-alert-tab="queue">Live Queue</button>
           <button type="button" class="seg-btn" data-alert-tab="popup">Alert Pop-Up</button>
           <button type="button" class="seg-btn" data-alert-tab="media">Mediashare Rules</button>
+          <button type="button" class="seg-btn" data-alert-tab="safety">Safety Shield</button>
         </div>
       </div>
 
@@ -797,6 +799,13 @@
 
       <!-- Tab 1: Live Queue -->
       <div id="alertPanelQueue" class="grid-2">
+        <section id="alReviewCard" class="card al-review-card" hidden>
+          <div class="card-head">
+            <h2 class="card-title">Needs Review (Hold)</h2>
+            <span id="alReviewCount" class="pill pill-warn">0</span>
+          </div>
+          <div id="alReviewList" class="stack-sm"></div>
+        </section>
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Now Playing</h2>
@@ -811,6 +820,7 @@
               <button id="alStopBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Stop</button>
               <button id="alRestartBtn" type="button" class="btn btn-pill btn-sm">Restart</button>
               <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm">Skip</button>
+              <button id="alBlockNowBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Block URL</button>
               <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm">Mute</button>
               <button id="alClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear Queue</button>
             </div>
@@ -1018,6 +1028,110 @@
             </table>
           </div>
           <p class="helper-text" style="margin-top:8px;">Video length = amount ÷ price per second, clamped to the max and to the real clip length (price 0 = always max). Photos and GIFs always use their fixed duration. Below the minimum, the donation plays as a normal text alert.</p>
+        </section>
+      </div>
+
+      <!-- Tab 4: Safety Shield -->
+      <div id="alertPanelSafety" class="grid-2" hidden>
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Hold Mode &amp; Blocklist Shield</h2>
+            <span id="sfSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+          </div>
+          <div class="stack-sm">
+            <label class="field">Hold Before Live
+              <select id="sfHoldMode" data-sf="holdMode">
+                <option value="off">Off (Auto-Play Immediately)</option>
+                <option value="all">Hold All Mediashare for Review</option>
+                <option value="sources">Hold Selected Sources Only</option>
+              </select>
+            </label>
+            <div id="sfHoldSourcesWrap" class="sf-src-row" hidden>
+              <label class="toggle-row"><span>X (Twitter)</span><input type="checkbox" data-sf-src="x"></label>
+              <label class="toggle-row"><span>YouTube</span><input type="checkbox" data-sf-src="youtube"></label>
+              <label class="toggle-row"><span>TikTok</span><input type="checkbox" data-sf-src="tiktok"></label>
+              <label class="toggle-row"><span>Instagram Reels</span><input type="checkbox" data-sf-src="instagram"></label>
+              <label class="toggle-row"><span>Direct Image / GIF</span><input type="checkbox" data-sf-src="image"></label>
+            </div>
+            <p class="helper-text">Held media stays blurred and muted in Live Queue and OBS Dock until you click Approve, Text Only, or Block URL.</p>
+            <hr class="hairline">
+            <label class="toggle-row"><span>Enable Blocklist Shield</span><input type="checkbox" data-sf="blocklistEnabled"></label>
+            <div class="row-2" style="align-items:end;">
+              <label class="field">Community Blocklist Feed URL (Optional JSON)
+                <input id="sfFeedUrlIn" type="url" data-sf="communityFeedUrl" placeholder="https://example.com/blocklist.json">
+              </label>
+              <button id="sfSyncBtn" type="button" class="btn btn-pill btn-sm">Sync Now</button>
+            </div>
+            <p id="sfSyncMeta" class="helper-text">0 community entries synced.</p>
+            <div class="row-2" style="align-items:end;">
+              <label class="field">Add URL to Local Blocklist
+                <input id="sfBlockUrlIn" type="url" placeholder="https://x.com/user/status/... or YouTube/TikTok link">
+              </label>
+              <button id="sfBlockAddBtn" type="button" class="btn btn-pill btn-sm">Block URL</button>
+            </div>
+            <div id="sfBlockList" class="sf-block-list stack-sm"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">AI Pre-Screen (BYOK)</h2>
+            <div class="segmented" role="tablist" aria-label="AI safety mode">
+              <button type="button" class="seg-btn active" data-sf-mode="simple">Simple</button>
+              <button type="button" class="seg-btn" data-sf-mode="advanced">Advanced</button>
+            </div>
+          </div>
+          <div class="stack-sm">
+            <label class="toggle-row"><span>Enable AI Pre-Screen</span><input type="checkbox" data-sf="aiEnabled"></label>
+            <label class="field">Provider Preset
+              <select id="sfAiPreset" data-sf="aiPreset">
+                <option value="openrouter">OpenRouter (Muse Ember 1.1)</option>
+                <option value="gemini">Google Gemini (2.5 Flash-Lite)</option>
+                <option value="openai">OpenAI (GPT-4o Mini)</option>
+                <option value="custom">Custom OpenAI-Compatible Endpoint</option>
+              </select>
+            </label>
+            <label class="field">API Key (Stored Locally Only, Never Exported)
+              <input id="sfApiKeyIn" type="password" autocomplete="off" placeholder="Paste your OpenRouter, Gemini, or OpenAI API key">
+            </label>
+            <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;">
+              <div class="btn-row">
+                <button id="sfApiKeySaveBtn" type="button" class="btn btn-primary btn-pill btn-sm">Save Key</button>
+                <button id="sfApiKeyClearBtn" type="button" class="btn btn-pill btn-sm">Clear</button>
+                <button id="sfTestAiBtn" type="button" class="btn btn-pill btn-sm">Test AI</button>
+              </div>
+              <span id="sfApiKeyStatus" class="pill">No key saved</span>
+            </div>
+            <div id="sfAdvWrap" class="stack-sm" hidden>
+              <label class="field">OpenAI-Compatible Base URL
+                <input id="sfAiBaseUrl" type="url" data-sf="aiBaseUrl" placeholder="https://openrouter.ai/api/v1">
+              </label>
+              <label class="field">Vision Model ID
+                <input id="sfAiModel" type="text" data-sf="aiModel" placeholder="meta/muse-ember-1.1">
+              </label>
+            </div>
+            <div class="row-3">
+              <label class="field">Sensitivity
+                <select data-sf="aiSensitivity">
+                  <option value="balanced">Balanced</option>
+                  <option value="strict">Strict</option>
+                </select>
+              </label>
+              <label class="field">When Flagged
+                <select data-sf="aiOnFlag">
+                  <option value="hold">Hold for Review</option>
+                  <option value="block">Block to Text Only</option>
+                </select>
+              </label>
+              <label class="field">On AI Error
+                <select data-sf="aiOnError">
+                  <option value="hold">Hold for Review</option>
+                  <option value="allow">Allow Playback</option>
+                </select>
+              </label>
+            </div>
+            <p class="helper-text">AI vision inspects thumbnails, images, video frames (when ffmpeg is available), and captions. It does not listen to spoken audio, so combine with Hold Mode or Moderator Review for maximum safety.</p>
+          </div>
         </section>
       </div>
     </section>

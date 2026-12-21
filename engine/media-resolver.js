@@ -48,7 +48,7 @@ export async function assertPublicUrl(rawUrl) {
   let u;
   try { u = new URL(rawUrl); } catch { throw new Error('invalid_url'); }
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  const loopbackOk = ALLOW_LOOPBACK && (host === '127.0.0.1' || host === 'localhost');
+  const loopbackOk = (ALLOW_LOOPBACK || process.env.STREAM_TIMER_MEDIA_ALLOW_LOOPBACK === '1') && (host === '127.0.0.1' || host === 'localhost');
   if (u.username || u.password) throw new Error('blocked_url');
   if (loopbackOk) return u;
   if (u.protocol !== 'https:') throw new Error('https_only');

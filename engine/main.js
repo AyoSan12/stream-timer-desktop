@@ -46,6 +46,7 @@ import { nowMs } from './clock.js';
 import { createAlertsQueue, readAlertConfig, updateAlertConfig } from './alerts-queue.js';
 import { createMediaResolver } from './media-resolver.js';
 import { createYtdlpManager } from './ytdlp.js';
+import { createSafetySecretsStore, createBlocklistStore, createAiMediaAuditor } from './media-safety.js';
 import { recordPayloadLog, readPayloadLogs, clearPayloadLogs } from './payload-log.js';
 import { detectMediaFromPayload } from './media-url.js';
 import { niceRoundedAmount, ALERT_POSITIONS } from './alerts-defaults.js';
@@ -170,7 +171,10 @@ function broadcastGoals(targetCtx = null) {
 
 const ytdlpManager = createYtdlpManager({ dataDir: store.dataDir, logger: log });
 const mediaResolver = createMediaResolver({ dataDir: store.dataDir, ytdlp: ytdlpManager, logger: log });
-const alertsQueue = createAlertsQueue({ store, broadcastEvent, resolver: mediaResolver, ytdlp: ytdlpManager, logger: log });
+const safetySecrets = createSafetySecretsStore({ dataDir: store.dataDir });
+const blocklistStore = createBlocklistStore({ dataDir: store.dataDir, logger: log });
+const aiAuditor = createAiMediaAuditor({ getApiKey: () => safetySecrets.getApiKey(), cachePath: (k) => mediaResolver.cachePath(k), logger: log });
+const alertsQueue = createAlertsQueue({ store, broadcastEvent, resolver: mediaResolver, ytdlp: ytdlpManager, blocklist: blocklistStore, aiAuditor, logger: log });
 
 function mediaHint(rawPayload, message) {
   try { return detectMediaFromPayload(rawPayload, message || '').detected?.sourceType || null; } catch { return null; }
@@ -1677,6 +1681,40 @@ const server = http.createServer(async (req, res) => {
           payload: { gifterName: typeof body.gifterName === 'string' && body.gifterName.trim() ? body.gifterName.trim().slice(0, 60) : 'Test Viewer', message },
         });
         return sendJson(res, out.enqueued ? 200 : 400, { ok: out.enqueued, ...out });
+      }
+      if (req.method === 'GET' && p === '/api/alerts/safety/status') {
+        const bl = blocklistStore.list();
+        return sendJson(res, 200, {
+          ...safetySecrets.getPublicStatus(),
+          ...bl,
+        });
+      }
+      if (req.method === 'PUT' && p === '/api/alerts/safety/secret') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const out = body.clear ? safetySecrets.clearApiKey() : safetySecrets.setApiKey(body.apiKey || '');
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+      if (req.method === 'POST' && p === '/api/alerts/safety/test-ai') {
+        const cfg = readAlertConfig(aCtx.db, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        const out = await aiAuditor.testConnection({ safetyCfg: cfg.mediashare.safety });
+        return sendJson(res, out.ok ? 200 : 400, out);
+      }
+      if (req.method === 'POST' && p === '/api/alerts/safety/blocklist') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const out = blocklistStore.addLocal({ rawUrl: body.url || '', label: body.label || '', reason: body.reason || 'Blocked manually' });
+        return sendJson(res, out.ok ? 200 : 400, { ...out, ...blocklistStore.list() });
+      }
+      if (req.method === 'DELETE' && p.startsWith('/api/alerts/safety/blocklist/')) {
+        const hash = decodeURIComponent(p.slice('/api/alerts/safety/blocklist/'.length));
+        const out = blocklistStore.removeLocal(hash);
+        return sendJson(res, 200, { ...out, ...blocklistStore.list() });
+      }
+      if (req.method === 'POST' && p === '/api/alerts/safety/blocklist/sync') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const cfg = readAlertConfig(aCtx.db, aCtx.profile.baseCurrency, aCtx.fx.ratesPerUsd);
+        const feedUrl = typeof body.feedUrl === 'string' && body.feedUrl.trim() ? body.feedUrl.trim() : cfg.mediashare.safety?.communityFeedUrl;
+        const out = await blocklistStore.syncFeed({ feedUrl });
+        return sendJson(res, out.ok ? 200 : 400, { ...out, ...blocklistStore.list() });
       }
       if (req.method === 'GET' && p === '/api/alerts/sound') {
         const snd = soundFileFor(pid);

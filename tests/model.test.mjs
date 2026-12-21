@@ -28,6 +28,13 @@ import {
 import { redactPayload, redactHeaders } from '../engine/payload-log.js';
 import { validateYtdlpUrl } from '../engine/ytdlp.js';
 import { isPrivateAddress } from '../engine/media-resolver.js';
+import {
+  canonicalMediaFingerprint,
+  shouldHoldMedia,
+  parseAiModerationJson,
+  isAiVerdictFlagged,
+  createBlocklistStore,
+} from '../engine/media-safety.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const cases = [];
@@ -654,6 +661,82 @@ cases.push({
     eq(trkHttp.event.grossAmount, 15000, 'Trakteer HTTP Rp 15.000 -> 15000');
 
     return { trakteerSpec: 'ok', saweriaSpec: 'ok' };
+  },
+});
+
+cases.push({
+  id: 'M12-mediashare-safety-shield-rules-and-blocklist',
+  async fn() {
+    // 1. Default safety config & clamping
+    const defMs = buildDefaultMediashareConfig('USD');
+    eq(defMs.safety.holdMode, 'off', 'default holdMode is off');
+    eq(defMs.safety.aiEnabled, false, 'default aiEnabled is false');
+    eq(defMs.safety.aiPreset, 'openrouter', 'default aiPreset is openrouter');
+    eq(defMs.safety.aiModel, 'meta/muse-ember-1.1', 'default aiModel is meta/muse-ember-1.1');
+
+    const san = sanitizeMediashareConfig({
+      safety: {
+        holdMode: 'sources',
+        holdSources: { x: true, youtube: false },
+        aiPreset: 'gemini',
+        aiSensitivity: 'strict',
+        aiOnFlag: 'bogus',
+        communityFeedUrl: 'javascript:alert(1)',
+      },
+    }, defMs);
+    eq(san.safety.holdMode, 'sources', 'sources holdMode kept');
+    eq(san.safety.aiPreset, 'gemini', 'preset updated to gemini');
+    eq(san.safety.aiBaseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai', 'preset baseUrl synced');
+    eq(san.safety.aiModel, 'gemini-2.5-flash-lite', 'preset model synced');
+    eq(san.safety.aiOnFlag, 'hold', 'invalid aiOnFlag falls back to hold');
+    eq(san.safety.communityFeedUrl, '', 'unsafe communityFeedUrl rejected');
+
+    // 2. shouldHoldMedia & canonicalMediaFingerprint
+    assert(shouldHoldMedia(san.safety, { sourceType: 'x' }), 'X held under sources mode');
+    assert(!shouldHoldMedia(san.safety, { sourceType: 'youtube' }), 'YouTube not held when unchecked');
+    const fp = canonicalMediaFingerprint({ sourceType: 'x', canonicalId: '1732824684683784516' });
+    eq(fp.key, 'x:1732824684683784516', 'canonical fingerprint key');
+    eq(fp.hash.length, 64, 'sha256 fingerprint hash');
+
+    // 3. AI JSON parsing + sensitivity thresholds
+    const p1 = parseAiModerationJson('```json\n{"verdict":"suspicious","confidence":0.6,"categories":["suggestive"],"reason":"borderline"}\n```');
+    eq(p1.verdict, 'suspicious', 'parsed fenced JSON verdict');
+    eq(isAiVerdictFlagged(p1, 'balanced'), false, 'balanced ignores suspicious at 0.6');
+    eq(isAiVerdictFlagged(p1, 'strict'), true, 'strict flags suspicious at 0.6');
+    const p2 = parseAiModerationJson('{"verdict":"nsfw","confidence":0.95,"categories":["nudity"],"reason":"explicit"}');
+    eq(isAiVerdictFlagged(p2, 'balanced'), true, 'balanced flags nsfw');
+
+    // 4. Local blocklist add/check/remove + community feed sync
+    const os = await import('node:os');
+    const http = await import('node:http');
+    const tmpSafe = fs.mkdtempSync(path.join(os.default.tmpdir(), 'st-safety-m12-'));
+    const feedSrv = http.default.createServer((rq, rs) => {
+      rs.writeHead(200, { 'content-type': 'application/json' });
+      rs.end(JSON.stringify({ entries: [{ key: 'youtube:badVid12345', reason: 'community_nsfw' }] }));
+    });
+    await new Promise((r) => feedSrv.listen(0, '127.0.0.1', r));
+    const prevAllow = process.env.STREAM_TIMER_MEDIA_ALLOW_LOOPBACK;
+    process.env.STREAM_TIMER_MEDIA_ALLOW_LOOPBACK = '1';
+    try {
+      const bl = createBlocklistStore({ dataDir: tmpSafe });
+      const addRes = bl.addLocal({ rawUrl: 'https://x.com/user/status/999888777', label: 'bad', reason: 'NSFW' });
+      eq(addRes.ok, true, 'local URL added to blocklist');
+      eq(bl.check({ sourceType: 'x', canonicalId: '999888777' }).blocked, true, 'canonical check matches local block');
+      bl.removeLocal(addRes.entry.hash);
+      eq(bl.check({ sourceType: 'x', canonicalId: '999888777' }).blocked, false, 'removed entry no longer blocked');
+
+      const syncRes = await bl.syncFeed({ feedUrl: `http://127.0.0.1:${feedSrv.address().port}/feed.json` });
+      eq(syncRes.ok, true, 'community feed synced');
+      eq(syncRes.communityCount, 1, '1 community entry loaded');
+      eq(bl.check({ sourceType: 'youtube', canonicalId: 'badVid12345' }).source, 'community', 'community blocklist hit');
+    } finally {
+      if (prevAllow === undefined) delete process.env.STREAM_TIMER_MEDIA_ALLOW_LOOPBACK;
+      else process.env.STREAM_TIMER_MEDIA_ALLOW_LOOPBACK = prevAllow;
+      feedSrv.close();
+      fs.rmSync(tmpSafe, { recursive: true, force: true });
+    }
+
+    return { safetyRules: 'ok', blocklist: 'ok' };
   },
 });
 

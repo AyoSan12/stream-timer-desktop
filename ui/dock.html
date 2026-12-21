@@ -58,6 +58,17 @@
       <button id="dockAlertSkipBtn" type="button" class="dock-btn">Skip</button>
       <button id="dockAlertMuteBtn" type="button" class="dock-btn">Mute</button>
     </div>
+    <div id="dockReviewBox" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);" hidden>
+      <div class="dock-row" style="margin-bottom:6px;">
+        <span id="dockReviewText" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">1 held</span>
+        <span id="dockReviewCount" class="dock-pill">1</span>
+      </div>
+      <div class="dock-btn-grid">
+        <button id="dockReviewApproveBtn" type="button" class="dock-btn is-primary">Approve</button>
+        <button id="dockReviewTextBtn" type="button" class="dock-btn">Text</button>
+        <button id="dockReviewBlockBtn" type="button" class="dock-btn" style="color:var(--danger);">Block</button>
+      </div>
+    </div>
   </section>
 
   <section class="dock-card" aria-label="Latest Activity">
@@ -227,15 +238,39 @@ function renderAlerts() {
   document.getElementById('dockAlertMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
   document.getElementById('dockAlertStopBtn').disabled = !cur && Boolean(q.paused);
   document.getElementById('dockAlertSkipBtn').disabled = !cur;
+
+  const held = Array.isArray(q.held) ? q.held : [];
+  const revBox = document.getElementById('dockReviewBox');
+  if (revBox) {
+    revBox.hidden = held.length === 0;
+    if (held.length > 0) {
+      const first = held[0];
+      document.getElementById('dockReviewCount').textContent = String(held.length);
+      document.getElementById('dockReviewText').textContent = `${first.gifterName} · ${first.mediaSource || 'media'}`;
+      revBox.dataset.itemId = first.itemId;
+    }
+  }
 }
-async function alertControl(action) {
-  const res = await postApi('/api/alerts/control', { action });
+async function alertControl(action, itemId = null) {
+  const res = await postApi('/api/alerts/control', { action, ...(itemId ? { itemId } : {}) });
   if (res?.snapshot) { alerts = res.snapshot; renderAlerts(); }
 }
 document.getElementById('dockAlertPauseBtn').addEventListener('click', () => alertControl(alerts?.paused ? 'resume' : 'pause'));
 document.getElementById('dockAlertStopBtn').addEventListener('click', () => alertControl('stop'));
 document.getElementById('dockAlertSkipBtn').addEventListener('click', () => alertControl('skip'));
 document.getElementById('dockAlertMuteBtn').addEventListener('click', () => alertControl(alerts?.muted ? 'unmute' : 'mute'));
+document.getElementById('dockReviewApproveBtn')?.addEventListener('click', () => {
+  const id = document.getElementById('dockReviewBox')?.dataset.itemId;
+  if (id) alertControl('approve', id);
+});
+document.getElementById('dockReviewTextBtn')?.addEventListener('click', () => {
+  const id = document.getElementById('dockReviewBox')?.dataset.itemId;
+  if (id) alertControl('reject_media', id);
+});
+document.getElementById('dockReviewBlockBtn')?.addEventListener('click', () => {
+  const id = document.getElementById('dockReviewBox')?.dataset.itemId;
+  if (id) alertControl('block_media', id);
+});
 
 renderOverlayControls();
 renderGoals();

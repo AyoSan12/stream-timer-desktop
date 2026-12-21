@@ -867,7 +867,7 @@ cases.push({
       const seg = head.querySelector('.segmented').getBoundingClientRect();
       return { segH: Math.round(seg.height), noOverlap: sub.right <= seg.left - 8, tabs: head.querySelectorAll('[data-alert-tab]').length };
     });
-    eq(hdr.tabs, 3, 'Alerts view has 3 tabs (Live Queue, Alert Pop-Up, Mediashare Rules)');
+    eq(hdr.tabs, 4, 'Alerts view has 4 tabs (Live Queue, Alert Pop-Up, Mediashare Rules, Safety Shield)');
     assert(hdr.segH <= 44, `Alerts header segmented control stays single-row (${hdr.segH}px)`);
     assert(hdr.noOverlap, 'Alerts subtitle never collides with the tabs');
 
@@ -906,6 +906,16 @@ cases.push({
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
     await page.waitForTimeout(150);
     await page.screenshot({ path: path.join(evDir, '32b-alerts-mediashare-dark.png') });
+
+    // 4b. Safety Shield tab: Hold Mode + Blocklist + BYOK AI Pre-Screen (Dark & Light)
+    await page.locator('[data-alert-tab="safety"]').click();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(evDir, '29-safety-shield-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '29b-safety-shield-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(150);
 
     let a11y = await page.evaluate(ACCESSIBILITY_PROBE);
     eq(a11y.unlabelled.length, 0, `Alerts view unlabelled controls: ${a11y.unlabelled.join(', ')}`);
