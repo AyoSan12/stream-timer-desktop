@@ -541,8 +541,10 @@ function renderOnboardingStep5Setup() {
 
   const tunnel = bootData?.tunnel || { status: 'stopped', effectiveBaseUrl: location.origin };
   const hasPublicUrl = Boolean(tunnel.publicUrl);
+  const isRelay = tunnel.mode === 'relay';
   const needsWebhook = extras.some((p) => Boolean(p.endpointPath));
   const urlToken = obState.draftWebhookToken || bootData?.draftWebhookToken || '';
+  const relayCh = tunnel.channelId || bootData?.draftRelayChannelId || '';
 
   if (needsWebhook) {
     const tCard = document.createElement('div');
@@ -550,18 +552,28 @@ function renderOnboardingStep5Setup() {
     tCard.style.borderColor = hasPublicUrl ? 'var(--success)' : 'var(--accent)';
     tCard.innerHTML = `
       <div class="ob-plat-head">
-        <strong>Public Webhook URL (Required for Webhook Platforms)</strong>
-        <span class="pill ${hasPublicUrl ? 'pill-ok' : 'pill-warn'}">${hasPublicUrl ? 'Public HTTPS Active ✓' : 'Local Only, Start Tunnel'}</span>
+        <strong>Permanent Webhook URL (Free for All Users)</strong>
+        <span class="pill ${hasPublicUrl ? 'pill-ok' : 'pill-warn'}">${isRelay && hasPublicUrl ? 'Permanent HTTPS Active ✓' : (hasPublicUrl ? 'Public HTTPS Active ✓' : 'Local Only, Enable Relay')}</span>
       </div>
       <div class="helper-text">${hasPublicUrl
-        ? `Your live public HTTPS address is ready: <code>${tunnel.publicUrl}</code>. Copy each platform's Webhook URL below and paste it into your creator dashboard.`
-        : 'Webhook platforms (Tako.id, Saweria, SociaBuzz, Ko-fi, etc.) send events from the internet to your PC. Click below to generate a free instant Cloudflare HTTPS Webhook URL (or configure later in Integrations).'}</div>
-      <div class="btn-row">
-        <button id="obTunnelStartBtn" type="button" class="btn btn-primary btn-pill btn-sm">${hasPublicUrl ? 'Restart Tunnel' : 'Generate Public Webhook URL (Free)'}</button>
+        ? `Your public HTTPS address is ready: <code>${tunnel.publicUrl}</code>. Copy each platform's Webhook URL below once and paste it into your creator dashboard.`
+        : 'Webhook platforms (Tako.id, Saweria, SociaBuzz, Ko-fi, etc.) send events from the internet to your PC. Click below to enable your free permanent Webhook URL (never resets across restarts).'}</div>
+      <div class="btn-row" style="flex-wrap:wrap;">
+        <button id="obTunnelRelayBtn" type="button" class="btn btn-primary btn-pill btn-sm">${isRelay && hasPublicUrl ? 'Reconnect Permanent Relay' : 'Use Permanent Webhook URL (Free)'}</button>
+        <button id="obTunnelStartBtn" type="button" class="btn btn-pill btn-sm">${!isRelay && hasPublicUrl ? 'Restart Quick Tunnel' : 'Quick Tunnel'}</button>
         <input id="obTunnelCustomIn" type="url" placeholder="Or paste custom https:// domain…" value="${tunnel.customUrl || ''}" aria-label="Custom public HTTPS domain" style="flex:1;min-width:180px;height:31px;padding:0 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-size:12px;">
         <button id="obTunnelCustomBtn" type="button" class="btn btn-pill btn-sm">Use URL</button>
       </div>
     `;
+    tCard.querySelector('#obTunnelRelayBtn').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Connecting Permanent Relay…';
+      const r = await api('/api/tunnel/relay', { method: 'POST', body: { webhookSecret: urlToken } });
+      if (r.ok && bootData) bootData.tunnel = r.data;
+      showToast(r.data?.status === 'active' ? 'Permanent Webhook URL is live!' : (r.data?.lastError || 'Relay connecting…'));
+      await renderOnboardingStep5Setup();
+    });
     tCard.querySelector('#obTunnelStartBtn').addEventListener('click', async (ev) => {
       const btn = ev.currentTarget;
       btn.disabled = true;
@@ -586,7 +598,9 @@ function renderOnboardingStep5Setup() {
     card.className = 'ob-setup-card';
     const stepsHtml = plat.guideSteps.map((s) => `<div>• ${s}</div>`).join('');
     const fullWebhookUrl = plat.endpointPath
-      ? `${tunnel.effectiveBaseUrl}${plat.endpointPath}${urlToken ? `/${urlToken}` : ''}`
+      ? (isRelay && tunnel.publicUrl && relayCh
+          ? `${tunnel.publicUrl}${plat.endpointPath}/${relayCh}`
+          : `${tunnel.effectiveBaseUrl}${plat.endpointPath}${urlToken ? `/${urlToken}` : ''}`)
       : '';
 
     card.innerHTML = `
@@ -994,9 +1008,11 @@ async function loadHome() {
       goto: 'alerts',
     },
     {
-      label: 'Local Webhook Tunnel',
-      status: h.tunnel.status === 'active' ? 'ok' : 'off',
-      detail: h.tunnel.status === 'active' ? 'HTTPS Active' : 'Off (optional)',
+      label: 'Webhook Relay',
+      status: h.tunnel.status === 'active' ? 'ok' : (h.tunnel.mode === 'relay' ? 'warn' : 'off'),
+      detail: h.tunnel.mode === 'relay'
+        ? (h.tunnel.status === 'active' ? 'Permanent HTTPS' : 'Connecting…')
+        : (h.tunnel.status === 'active' ? 'HTTPS Active' : 'Off (optional)'),
       goto: 'integrations',
     },
   ];
@@ -2301,14 +2317,27 @@ async function loadGoals() {
 
 // -------------------------------------------------- Integrations & Tunnel ---
 
+function buildPlatformWebhookUrl(plat, tunnel, urlSecret) {
+  if (tunnel?.mode === 'relay' && tunnel.publicUrl && tunnel.channelId) {
+    return `${tunnel.publicUrl}${plat.endpointPath}/${tunnel.channelId}`;
+  }
+  return `${tunnel.effectiveBaseUrl}${plat.endpointPath}${urlSecret ? `/${urlSecret}` : ''}`;
+}
+
 async function loadIntegrations() {
   const r = await api('/api/integrations');
   if (!r.ok) return;
   const data = r.data;
   const tunnel = data.tunnel;
-  $('tunnelBadge').textContent = tunnel.status === 'active' ? 'Active HTTPS' : tunnel.status;
-  $('tunnelBadge').className = `pill ${tunnel.status === 'active' ? 'pill-ok' : ''}`;
-  $('tunnelUrlInput').value = tunnel.publicUrl || '';
+  const isRelay = tunnel.mode === 'relay';
+  $('tunnelBadge').textContent = isRelay
+    ? (tunnel.status === 'active' ? 'Permanent HTTPS ✓' : (tunnel.status === 'error' ? 'Error' : 'Connecting…'))
+    : (tunnel.status === 'active' ? 'Active HTTPS' : tunnel.status);
+  $('tunnelBadge').className = `pill ${tunnel.status === 'active' ? 'pill-ok' : (tunnel.status === 'error' ? 'pill-danger' : (isRelay ? 'pill-warn' : ''))}`;
+  $('tunnelUrlInput').value = tunnel.customUrl || (!isRelay ? (tunnel.publicUrl || '') : '');
+  if ($('tunnelRelayBtn')) {
+    $('tunnelRelayBtn').textContent = isRelay ? 'Reconnect Permanent Relay' : 'Enable Permanent Relay (Free)';
+  }
 
   // Live Socket Cards (6 zero-tunnel local WebSocket platforms!)
   const sockGrid = $('socketCardsGrid');
@@ -2382,15 +2411,17 @@ async function loadIntegrations() {
 
   for (const plat of whPlats) {
     simSel.append(new Option(`${plat.name} (${plat.countryBadge})`, plat.id));
-    const url = `${tunnel.effectiveBaseUrl}${plat.endpointPath}${urlSecret ? `/${urlSecret}` : ''}`;
+    const url = buildPlatformWebhookUrl(plat, tunnel, urlSecret);
     const cfg = data.configs[plat.id] || {};
     const lastEv = lastWebhooks[plat.id] || null;
     const card = document.createElement('section');
     card.className = 'card';
 
-    const statusBadge = hasPublicHttps
-      ? '<span class="pill pill-ok">Public HTTPS ✓</span>'
-      : '<span class="pill pill-warn">Start Tunnel Above</span>';
+    const statusBadge = isRelay && hasPublicHttps
+      ? '<span class="pill pill-ok">Permanent URL ✓</span>'
+      : (hasPublicHttps
+          ? '<span class="pill pill-ok">Public HTTPS ✓</span>'
+          : '<span class="pill pill-warn">Enable Relay Above</span>');
 
     const lastLine = lastEv
       ? (lastEv.ok
@@ -3348,6 +3379,14 @@ function bindAllEvents() {
   });
 
   // Tunnel & Webhooks & Simulator
+  $('tunnelRelayBtn')?.addEventListener('click', async () => {
+    $('tunnelRelayBtn').disabled = true;
+    showToast('Connecting Permanent Webhook Relay…');
+    const r = await api('/api/tunnel/relay', { method: 'POST', body: {} });
+    $('tunnelRelayBtn').disabled = false;
+    await loadIntegrations();
+    showToast(r.data?.status === 'active' ? 'Permanent Webhook Relay active!' : (r.data?.lastError || 'Relay reconnecting…'));
+  });
   $('tunnelStartBtn').addEventListener('click', async () => {
     $('tunnelStartBtn').disabled = true;
     showToast('Starting Cloudflare Quick Tunnel…');

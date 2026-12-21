@@ -221,6 +221,7 @@ export function createProfileStore(dataDir = defaultDataDir()) {
       activeProfileId: null,
       appearance: 'system', // 'system' | 'light' | 'dark'
       closeToTray: false,
+      tunnelMode: '',
       customTunnelUrl: '',
       autoCheckUpdates: true,
       autoInstallUpdates: false,
@@ -417,6 +418,7 @@ export function createProfileStore(dataDir = defaultDataDir()) {
       activeProfile: active ? publicProfile(active) : null,
       appearance: registry.appearance || 'system',
       closeToTray: Boolean(registry.closeToTray),
+      tunnelMode: typeof registry.tunnelMode === 'string' ? registry.tunnelMode : '',
       customTunnelUrl: typeof registry.customTunnelUrl === 'string' ? registry.customTunnelUrl : '',
       autoCheckUpdates: registry.autoCheckUpdates !== false,
       autoInstallUpdates: Boolean(registry.autoInstallUpdates),
@@ -611,6 +613,9 @@ export function createProfileStore(dataDir = defaultDataDir()) {
     if (typeof patch.closeToTray === 'boolean') {
       registry.closeToTray = patch.closeToTray;
     }
+    if (patch.tunnelMode === '' || patch.tunnelMode === 'relay' || patch.tunnelMode === 'custom' || patch.tunnelMode === 'off') {
+      registry.tunnelMode = patch.tunnelMode;
+    }
     if (typeof patch.customTunnelUrl === 'string') {
       registry.customTunnelUrl = patch.customTunnelUrl.trim().slice(0, 240);
     }
@@ -631,6 +636,7 @@ export function createProfileStore(dataDir = defaultDataDir()) {
     return {
       appearance: registry.appearance,
       closeToTray: Boolean(registry.closeToTray),
+      tunnelMode: typeof registry.tunnelMode === 'string' ? registry.tunnelMode : '',
       customTunnelUrl: registry.customTunnelUrl || '',
       autoCheckUpdates: registry.autoCheckUpdates !== false,
       autoInstallUpdates: Boolean(registry.autoInstallUpdates),

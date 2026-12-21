@@ -49,6 +49,7 @@ async function startEngine() {
       PORT: '0',
       STREAM_TIMER_DATA_DIR: tmpDir,
       FX_AUTO_FETCH: '0',
+      STREAM_TIMER_DISABLE_RELAY: '1',
       STREAM_TIMER_FXTWITTER_BASE: `${mockBase}/fx`,
       STREAM_TIMER_VXTWITTER_BASE: `${mockBase}/vx`,
       STREAM_TIMER_SYNDICATION_BASE: `${mockBase}/syn`,
@@ -236,11 +237,18 @@ cases.push({
     await page.waitForTimeout(320);
     await page.screenshot({ path: path.join(evDir, '10-home-cockpit-dark.png') });
 
-    // Integrations -> Webhooks & 1-Click Tunnel view
+    // Integrations -> Webhooks & Permanent Relay view (Dark & Light)
     await page.locator('#nav-integrations').click();
     await page.locator('[data-integ-tab="webhooks"]').click();
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(evDir, '11-integrations-tunnel-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(260);
+    await page.screenshot({ path: path.join(evDir, '11b-integrations-tunnel-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(180);
+    const integA11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(integA11y.unlabelled.length, 0, `Integrations Webhooks unlabelled controls: ${integA11y.unlabelled.join(', ')}`);
 
     // Add 2nd Profile (Japanese / JPY) via Profile Popover -> "+ Add New Profile"
     await page.locator('#profileMenuBtn').click();

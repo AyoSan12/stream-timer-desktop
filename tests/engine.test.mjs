@@ -11,6 +11,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createProfileStore } from '../engine/profiles.js';
 import { createAlertsQueue } from '../engine/alerts-queue.js';
+import { deriveRelayCredentials } from '../engine/tunnel.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-desktop-test-'));
@@ -43,20 +44,22 @@ const mockX = http.createServer((rq, rs) => {
 await new Promise((r) => mockX.listen(0, '127.0.0.1', r));
 const mockBase = `http://127.0.0.1:${mockX.address().port}`;
 
-async function startEngine() {
+async function startEngine(extraEnv = {}, customDir = tmpDir) {
   const child = spawn(process.execPath, ['engine/main.js'], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       PORT: '0',
-      STREAM_TIMER_DATA_DIR: tmpDir,
+      STREAM_TIMER_DATA_DIR: customDir,
       FX_AUTO_FETCH: '0',
+      STREAM_TIMER_DISABLE_RELAY: '1',
       STREAM_TIMER_FXTWITTER_BASE: `${mockBase}/fx`,
       STREAM_TIMER_VXTWITTER_BASE: `${mockBase}/vx`,
       STREAM_TIMER_SYNDICATION_BASE: `${mockBase}/syn`,
       STREAM_TIMER_MEDIA_ALLOW_LOOPBACK: '1',
       STREAM_TIMER_YTDLP_PATH: 'none',
       STREAM_TIMER_YT_OEMBED: '0',
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -1109,6 +1112,140 @@ cases.push({
     eq((await req(eng.base, '/api/integrations/payload-logs', { method: 'DELETE' })).status, 200, 'clear logs');
     eq((await req(eng.base, '/api/integrations/payload-logs')).data.logs.length, 0, 'logs empty');
     return { queueVerified: true, resolverLayers: 2, ssr: true };
+  },
+});
+
+cases.push({
+  id: 'E12-permanent-webhook-relay-e2e-and-restart-persistence',
+  async fn() {
+    // Minimal RFC 6455 WebSocket mock relay server (zero external dependencies)
+    const ackedIds = [];
+    const authedTokens = [];
+    let activeSock = null;
+    const encodeWsText = (str) => {
+      const data = Buffer.from(str, 'utf8');
+      const hdr = data.length < 126
+        ? Buffer.from([0x81, data.length])
+        : Buffer.from([0x81, 126, (data.length >> 8) & 0xff, data.length & 0xff]);
+      return Buffer.concat([hdr, data]);
+    };
+    const decodeWsFrames = (buf, onMsg) => {
+      let off = 0;
+      while (off + 2 <= buf.length) {
+        const len0 = buf[off + 1] & 0x7f;
+        const masked = (buf[off + 1] & 0x80) !== 0;
+        let p = off + 2;
+        let len = len0;
+        if (len0 === 126) { if (p + 2 > buf.length) break; len = buf.readUInt16BE(p); p += 2; }
+        const maskLen = masked ? 4 : 0;
+        if (p + maskLen + len > buf.length) break;
+        const mask = masked ? buf.subarray(p, p + 4) : null;
+        p += maskLen;
+        const payload = Buffer.from(buf.subarray(p, p + len));
+        if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+        if ((buf[off] & 0x0f) === 0x01) onMsg(payload.toString('utf8'));
+        off = p + len;
+      }
+      return buf.subarray(off);
+    };
+
+    const relaySrv = http.createServer((rq, rs) => { rs.writeHead(200); rs.end('ok'); });
+    relaySrv.on('upgrade', (rq, sock) => {
+      const key = rq.headers['sec-websocket-key'];
+      const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+      sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      sock.on('error', () => {});
+      activeSock = sock;
+      let acc = Buffer.alloc(0);
+      sock.on('data', (chunk) => {
+        acc = decodeWsFrames(Buffer.concat([acc, chunk]), (text) => {
+          if (text === 'ping') { sock.write(encodeWsText('pong')); return; }
+          try {
+            const msg = JSON.parse(text);
+            if (msg.type === 'auth') {
+              authedTokens.push(msg.token);
+              sock.write(encodeWsText(JSON.stringify({ type: 'ready', bufferedCount: 0 })));
+            } else if (msg.type === 'ack') {
+              ackedIds.push(msg.id);
+            }
+          } catch { /* ignore */ }
+        });
+      });
+    });
+    await new Promise((r) => relaySrv.listen(0, '127.0.0.1', r));
+    const relayBase = `http://127.0.0.1:${relaySrv.address().port}`;
+    const relayDir = fs.mkdtempSync(path.join(tmpDir, 'relay-e2e-'));
+
+    const eng1 = await startEngine({ STREAM_TIMER_DISABLE_RELAY: '0', STREAM_TIMER_RELAY_URL: relayBase }, relayDir);
+    try {
+      const profRes = await req(eng1.base, '/api/profiles', {
+        method: 'POST',
+        body: { name: 'RelayStreamer', baseCurrency: 'IDR', streamPlatforms: ['youtube'], donationPlatforms: ['tako'] },
+      });
+      eq(profRes.status, 200, 'relay profile created');
+      const secret = profRes.data.profile.webhookSecret;
+      const expectedCreds = deriveRelayCredentials(secret);
+
+      const waitActive = async (baseUrl) => {
+        for (let i = 0; i < 40; i += 1) {
+          const t = (await req(baseUrl, '/api/tunnel')).data;
+          if (t.status === 'active') return t;
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        return (await req(baseUrl, '/api/tunnel')).data;
+      };
+      const t1 = await waitActive(eng1.base);
+      eq(t1.mode, 'relay', 'relay mode active by default');
+      eq(t1.permanent, true, 'relay marked permanent');
+      eq(t1.status, 'active', 'relay connected to mock WS');
+      eq(t1.channelId, expectedCreds.channelId, 'deterministic channelId matches webhookSecret');
+      eq(authedTokens[0], expectedCreds.wsAuth, 'WS authenticated with derived private wsAuth');
+
+      // Save Tako HMAC secret locally and deliver a signed Tako webhook over the relay WS
+      await req(eng1.base, '/api/integrations/tako', { method: 'PUT', body: { enabled: true, webhookSecret: 'tako-relay-sec-99' } });
+      const takoPayload = JSON.stringify({ id: 'relay-tako-1', amount: 50000, gifterName: 'RelayDonor', message: 'Permanent!' });
+      const takoSig = crypto.createHmac('sha256', 'tako-relay-sec-99').update(takoPayload).digest('hex');
+      const frame = JSON.stringify({
+        type: 'webhook',
+        id: 'msg-relay-1',
+        provider: 'tako',
+        bodyBase64: Buffer.from(takoPayload, 'utf8').toString('base64'),
+        headers: { 'content-type': 'application/json', 'x-tako-signature': takoSig },
+        receivedAtMs: Date.now(),
+      });
+      activeSock.write(encodeWsText(frame));
+
+      for (let i = 0; i < 30 && !ackedIds.includes('msg-relay-1'); i += 1) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      assert(ackedIds.includes('msg-relay-1'), 'engine acked relayed webhook');
+      const hist1 = (await req(eng1.base, '/api/donations')).data;
+      eq(hist1.donations.length, 1, 'relayed Tako donation recorded once');
+      eq(hist1.donations[0].gifterName, 'RelayDonor', 'relayed donor name preserved');
+
+      // Redeliver same webhook frame -> idempotent dedup (no double credit)
+      activeSock.write(encodeWsText(JSON.stringify({ ...JSON.parse(frame), id: 'msg-relay-1b' })));
+      for (let i = 0; i < 30 && !ackedIds.includes('msg-relay-1b'); i += 1) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const hist2 = (await req(eng1.base, '/api/donations')).data;
+      eq(hist2.donations.length, 1, 'redelivered webhook deduplicated cleanly');
+      eng1.child.kill();
+
+      // Restart engine on same dataDir -> channelId & publicUrl stay identical!
+      const eng2 = await startEngine({ STREAM_TIMER_DISABLE_RELAY: '0', STREAM_TIMER_RELAY_URL: relayBase }, relayDir);
+      try {
+        const t2 = await waitActive(eng2.base);
+        eq(t2.channelId, t1.channelId, 'channelId stays 100% identical after restart');
+        eq(t2.publicUrl, t1.publicUrl, 'publicUrl stays 100% identical after restart');
+      } finally {
+        eng2.child.kill();
+      }
+    } finally {
+      try { eng1.child.kill(); } catch { /* already exited */ }
+      relaySrv.close();
+    }
+    return { relayActive: true, hmacVerified: true, acked: true, restartStable: true };
   },
 });
 

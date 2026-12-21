@@ -1,27 +1,51 @@
-// 1-Click Local Webhook Tunnel Manager (Cloudflare Quick Tunnel or Custom HTTPS URL).
+// 1-Click Local Webhook Tunnel & Permanent Cloud Relay Manager.
 //
 // Outbound WebSockets (Streamlabs, StreamElements, Trakteer WS, TipeeeStream,
 // DonationAlerts) work 100% locally with zero setup.
-// For inbound webhook platforms (Saweria, Tako.id, SociaBuzz, Ko-fi, Buy Me a Coffee,
-// Tiltify, Chzzk, LivePix, ECPay), this manager either:
-//   1. Spawns `cloudflared tunnel --url http://127.0.0.1:<port>` (auto-locating
-//      system PATH or <dataDir>/bin/cloudflared.exe, with optional 1-click download), OR
-//   2. Uses a user-configured custom public HTTPS URL (reverse proxy / ngrok / domain).
+// For inbound webhook platforms (Tako.id, Saweria, SociaBuzz, Ko-fi, Buy Me a Coffee,
+// Tiltify, Chzzk, LivePix, ECPay), this manager supports three modes:
+//   1. Permanent Blind Cloud Relay (Default, free for all users): maintains 1
+//      outbound WebSocket to Cloudflare Workers + Durable Objects so the creator gets
+//      a single permanent HTTPS URL that never resets across restarts.
+//   2. Cloudflare Quick Tunnel (`cloudflared tunnel --url http://127.0.0.1:<port>`).
+//   3. User-configured custom public HTTPS URL (reverse proxy / ngrok / domain).
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 
 const TRYCLOUDFLARE_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 const CLOUDFLARED_WIN_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe';
+export const DEFAULT_RELAY_URL = (process.env.STREAM_TIMER_RELAY_URL || 'https://stream-timer-relay.streamtimer-relay.workers.dev').replace(/\/+$/, '');
 
-export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }) {
+export function deriveRelayCredentials(webhookSecret) {
+  const sec = String(webhookSecret || '');
+  return {
+    channelId: crypto.createHash('sha256').update(`st-ch:${sec}`).digest('hex').slice(0, 32),
+    wsAuth: crypto.createHash('sha256').update(`st-ws:${sec}`).digest('hex'),
+  };
+}
+
+export function createTunnelManager({ dataDir, getLocalPort, onRelayWebhook = null, logger = () => {} }) {
   let child = null;
   let customUrl = '';
+  let relayWs = null;
+  let relayPingTimer = null;
+  let relayRetryTimer = null;
+  let relayGen = 0;
+  let relaySecret = '';
+  let relayBase = DEFAULT_RELAY_URL;
+  let relayBackoffMs = 1000;
+
   let state = {
-    mode: 'off', // 'off' | 'custom' | 'cloudflared'
-    status: 'stopped', // 'stopped' | 'downloading' | 'starting' | 'active' | 'error'
+    mode: 'off', // 'off' | 'relay' | 'custom' | 'cloudflared'
+    status: 'stopped', // 'stopped' | 'downloading' | 'starting' | 'active' | 'reconnecting' | 'error'
     publicUrl: '',
+    channelId: '',
+    permanent: false,
+    relayUrl: DEFAULT_RELAY_URL,
+    bufferedDelivered: 0,
     lastError: null,
     binaryAvailable: false,
   };
@@ -52,6 +76,17 @@ export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }
     }
   }
 
+  function stopRelay() {
+    relayGen += 1;
+    if (relayPingTimer) { clearInterval(relayPingTimer); relayPingTimer = null; }
+    if (relayRetryTimer) { clearTimeout(relayRetryTimer); relayRetryTimer = null; }
+    if (relayWs) {
+      const ws = relayWs;
+      relayWs = null;
+      try { ws.close(1000, 'stopped'); } catch { /* ignore */ }
+    }
+  }
+
   async function ensureBinary() {
     const existing = findBinary();
     if (existing) { state.binaryAvailable = true; return existing; }
@@ -73,9 +108,168 @@ export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }
     return target;
   }
 
+  function openRelaySocket(gen, { waitReady = false } = {}) {
+    if (gen !== relayGen || state.mode !== 'relay' || !relaySecret) return Promise.resolve(false);
+    const { channelId, wsAuth } = deriveRelayCredentials(relaySecret);
+    const wsBase = relayBase.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+    const wsUrl = `${wsBase}/ws/${channelId}`;
+
+    let resolvedReady = false;
+    let resolveReady = () => {};
+    const readyPromise = waitReady
+      ? new Promise((r) => {
+          resolveReady = (val) => {
+            if (!resolvedReady) { resolvedReady = true; r(val); }
+          };
+          const t = setTimeout(() => resolveReady(false), 4000);
+          if (typeof t.unref === 'function') t.unref();
+        })
+      : Promise.resolve(false);
+
+    let ws;
+    try {
+      ws = new globalThis.WebSocket(wsUrl);
+    } catch (err) {
+      state.status = 'error';
+      state.lastError = String(err && err.message || err);
+      resolveReady(false);
+      return readyPromise;
+    }
+    relayWs = ws;
+
+    ws.addEventListener('open', () => {
+      if (gen !== relayGen || ws !== relayWs) return;
+      try {
+        ws.send(JSON.stringify({ type: 'auth', token: wsAuth }));
+      } catch { /* close will handle */ }
+      if (relayPingTimer) clearInterval(relayPingTimer);
+      relayPingTimer = setInterval(() => {
+        if (gen === relayGen && ws === relayWs && ws.readyState === 1) {
+          try { ws.send('ping'); } catch { /* ignore */ }
+        }
+      }, 30_000);
+      if (typeof relayPingTimer.unref === 'function') relayPingTimer.unref();
+    });
+
+    ws.addEventListener('message', async (ev) => {
+      if (gen !== relayGen || ws !== relayWs) return;
+      const raw = typeof ev.data === 'string' ? ev.data : '';
+      if (!raw || raw === 'pong') return;
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'ready') {
+        state.status = 'active';
+        state.lastError = null;
+        relayBackoffMs = 1000;
+        logger('relay_active', { channelId, bufferedCount: msg.bufferedCount || 0 });
+        resolveReady(true);
+        return;
+      }
+
+      if (msg.type === 'webhook') {
+        try {
+          const rawBodyBuffer = Buffer.from(String(msg.bodyBase64 || ''), 'base64');
+          if (typeof onRelayWebhook === 'function') {
+            await onRelayWebhook({
+              provider: String(msg.provider || '').toLowerCase(),
+              rawBodyBuffer,
+              headers: msg.headers && typeof msg.headers === 'object' ? msg.headers : {},
+              receivedAtMs: msg.receivedAtMs || Date.now(),
+            });
+          }
+          state.bufferedDelivered += 1;
+          if (ws.readyState === 1 && msg.id) {
+            ws.send(JSON.stringify({ type: 'ack', id: msg.id }));
+          }
+        } catch (err) {
+          logger('relay_webhook_error', { message: String(err && err.message || err).slice(0, 160) });
+        }
+        return;
+      }
+
+      if (msg.type === 'error') {
+        state.status = 'error';
+        state.lastError = String(msg.error || 'relay_error');
+        resolveReady(false);
+      }
+    });
+
+    const handleDisconnect = (code) => {
+      if (relayPingTimer) { clearInterval(relayPingTimer); relayPingTimer = null; }
+      if (ws === relayWs) relayWs = null;
+      resolveReady(false);
+      if (gen !== relayGen || state.mode !== 'relay') return;
+      if (code === 4001 || code === 4003) {
+        if (code === 4003) {
+          state.status = 'error';
+          state.lastError = 'Relay auth rejected';
+        }
+        return;
+      }
+      state.status = 'reconnecting';
+      const jitter = Math.floor(Math.random() * 400);
+      const wait = Math.min(30_000, relayBackoffMs) + jitter;
+      relayBackoffMs = Math.min(30_000, relayBackoffMs * 2);
+      relayRetryTimer = setTimeout(() => {
+        relayRetryTimer = null;
+        openRelaySocket(gen, { waitReady: false });
+      }, wait);
+      if (typeof relayRetryTimer.unref === 'function') relayRetryTimer.unref();
+    };
+
+    ws.addEventListener('close', (ev) => handleDisconnect(ev.code));
+    ws.addEventListener('error', () => {
+      if (ws.readyState !== 1) state.lastError = state.lastError || 'Relay connection failed';
+    });
+
+    return readyPromise;
+  }
+
+  async function startRelay({ webhookSecret, relayBaseUrl = DEFAULT_RELAY_URL, waitReady = true, force = false } = {}) {
+    const cleanBase = (typeof relayBaseUrl === 'string' && relayBaseUrl.trim() ? relayBaseUrl.trim() : DEFAULT_RELAY_URL).replace(/\/+$/, '');
+    const sec = String(webhookSecret || '').trim();
+    if (!force && state.mode === 'relay' && relaySecret === sec && relayBase === cleanBase && (state.status === 'active' || state.status === 'starting')) {
+      return getStatus();
+    }
+    stopProcess();
+    stopRelay();
+    customUrl = '';
+    if (!sec) {
+      state.mode = 'off';
+      state.status = 'error';
+      state.permanent = false;
+      state.channelId = '';
+      state.publicUrl = '';
+      state.lastError = 'Missing profile webhook secret';
+      return getStatus();
+    }
+    const { channelId } = deriveRelayCredentials(sec);
+    relaySecret = sec;
+    relayBase = cleanBase;
+    relayBackoffMs = 1000;
+    state.mode = 'relay';
+    state.status = 'starting';
+    state.publicUrl = cleanBase;
+    state.relayUrl = cleanBase;
+    state.channelId = channelId;
+    state.permanent = true;
+    state.lastError = null;
+
+    const gen = relayGen;
+    const p = openRelaySocket(gen, { waitReady });
+    if (waitReady) await p;
+    return getStatus();
+  }
+
   async function startCloudflared() {
     stopProcess();
+    stopRelay();
+    customUrl = '';
     state.mode = 'cloudflared';
+    state.permanent = false;
+    state.channelId = '';
     state.lastError = null;
     state.publicUrl = '';
     try {
@@ -129,6 +323,9 @@ export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }
 
   function setCustomUrl(url) {
     stopProcess();
+    stopRelay();
+    state.permanent = false;
+    state.channelId = '';
     const clean = typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
     if (!clean) {
       customUrl = '';
@@ -155,10 +352,14 @@ export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }
 
   function stop() {
     stopProcess();
+    stopRelay();
     customUrl = '';
+    relaySecret = '';
     state.mode = 'off';
     state.status = 'stopped';
     state.publicUrl = '';
+    state.channelId = '';
+    state.permanent = false;
     state.lastError = null;
     return getStatus();
   }
@@ -172,5 +373,5 @@ export function createTunnelManager({ dataDir, getLocalPort, logger = () => {} }
     };
   }
 
-  return { startCloudflared, setCustomUrl, stop, getStatus };
+  return { startRelay, startCloudflared, setCustomUrl, stop, getStatus };
 }

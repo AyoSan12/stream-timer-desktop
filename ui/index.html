@@ -1609,20 +1609,26 @@
       <div id="integPanelWebhooks" class="stack-sm" hidden>
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title" data-i18n="integ.tunnelTitle">1-Click Local Webhook Tunnel</h2>
+            <h2 class="card-title" data-i18n="integ.tunnelTitle">Permanent Webhook Relay (Free)</h2>
             <span id="tunnelBadge" class="pill">Stopped</span>
           </div>
-          <p class="helper-text" style="margin-bottom:10px;" data-i18n="integ.tunnelSub">Expose a secure temporary HTTPS URL for webhook platforms (Saweria, Tako, Ko-fi, Chzzk, LivePix) without a VPS or port forwarding.</p>
-          <div class="row-2" style="align-items:end;margin-bottom:10px;">
-            <label class="field">Active Public Base URL (or paste custom HTTPS domain)
-              <input id="tunnelUrlInput" type="text" placeholder="https://your-domain.com or click Start Cloudflare Tunnel">
-            </label>
-            <div class="btn-row">
-              <button id="tunnelStartBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="integ.tunnelStart">Start Cloudflare Tunnel</button>
-              <button id="tunnelCustomBtn" type="button" class="btn btn-pill btn-sm">Use Custom URL</button>
-              <button id="tunnelStopBtn" type="button" class="btn btn-pill btn-sm" data-i18n="integ.tunnelStop">Stop Tunnel</button>
-            </div>
+          <p class="helper-text" style="margin-bottom:10px;" data-i18n="integ.tunnelSub">One permanent HTTPS Webhook URL for Tako.id, Saweria, SociaBuzz, Ko-fi, Chzzk, and LivePix. Paste once in your creator dashboard - never resets when you restart Stream Timer.</p>
+          <div class="btn-row" style="margin-bottom:10px;">
+            <button id="tunnelRelayBtn" type="button" class="btn btn-primary btn-pill btn-sm">Enable Permanent Relay (Free)</button>
+            <button id="tunnelStopBtn" type="button" class="btn btn-pill btn-sm" data-i18n="integ.tunnelStop">Disconnect</button>
           </div>
+          <details id="tunnelAdvancedDetails" class="tunnel-adv">
+            <summary>Advanced: Quick Tunnel &amp; Custom Domain</summary>
+            <div class="row-2" style="align-items:end;margin-top:10px;">
+              <label class="field">Active Public Base URL (or paste custom HTTPS domain)
+                <input id="tunnelUrlInput" type="text" placeholder="https://your-domain.com or click Start Cloudflare Quick Tunnel">
+              </label>
+              <div class="btn-row">
+                <button id="tunnelStartBtn" type="button" class="btn btn-pill btn-sm" data-i18n="integ.tunnelStart">Start Cloudflare Quick Tunnel</button>
+                <button id="tunnelCustomBtn" type="button" class="btn btn-pill btn-sm">Use Custom URL</button>
+              </div>
+            </div>
+          </details>
         </section>
         <div id="webhookCardsGrid" class="grid-2"></div>
       </div>

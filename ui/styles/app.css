@@ -2135,3 +2135,17 @@ body.sidebar-collapsed .mini-player { left: calc(64px + 20px); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.tunnel-adv {
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background-color: var(--surface);
+  padding: 9px 12px;
+}
+.tunnel-adv summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-2);
+  user-select: none;
+}

@@ -39,7 +39,7 @@ import {
   createStreamElementsClient, createTrakteerClient,
   createTipeeeStreamClient, createDonationAlertsClient, createChzzkClient, parseWebhookRequest,
 } from './sockets/global-sockets.js';
-import { createTunnelManager } from './tunnel.js';
+import { createTunnelManager, deriveRelayCredentials } from './tunnel.js';
 import { createUpdateManager, APP_VERSION } from './updater.js';
 import { addClient, removeClient, broadcast, broadcastEvent, clientStats } from './sse.js';
 import { nowMs } from './clock.js';
@@ -281,13 +281,80 @@ const chzzkClient = createChzzkClient({ onTip: applyTipFromSocket, logger: log }
 
 const lastWebhookByProvider = Object.create(null);
 
+function handleInboundWebhook(targetCtx, { providerId, rawBody, headers, urlTokenValid }) {
+  const storedCfg = readIntegrationConfig(targetCtx.db, providerId) || {};
+  const platformSecret = storedCfg.webhookSecret || storedCfg.verificationToken || storedCfg.signingSecret || storedCfg.clientSecret || '';
+  // Legacy fallback: if hitting /api/ingest/<provider> directly without urlToken and no platformSecret,
+  // allow profile.webhookSecret header verification (preserves unit test & existing relay compatibility).
+  const effectiveSecret = platformSecret || (urlTokenValid ? '' : targetCtx.profile.webhookSecret);
+  const rules = readDonationRules(targetCtx.db, targetCtx.profile.baseCurrency, targetCtx.fx.ratesPerUsd);
+  const parsed = parseWebhookRequest({
+    providerId,
+    rawBody,
+    headers,
+    platformSecret: effectiveSecret,
+    urlTokenValid,
+    rulesConfig: rules,
+    fxState: targetCtx.fx,
+  });
+  recordPayloadLog(targetCtx.db, {
+    provider: providerId,
+    transport: 'webhook',
+    ok: parsed.ok,
+    error: parsed.ok ? null : parsed.error,
+    headers,
+    payload: parsed.ok ? parsed.raw : rawBody,
+    mediaDetected: parsed.ok ? mediaHint(parsed.raw, parsed.event.payload.message) : null,
+  });
+  if (!parsed.ok) {
+    lastWebhookByProvider[providerId] = { receivedAtMs: nowMs(), ok: false, error: parsed.error };
+    broadcastEvent('activity', { provider: providerId, ok: false, error: parsed.error });
+    return { ok: false, status: parsed.status, body: { error: parsed.error } };
+  }
+  const result = applyNormalizedDonation({ ...parsed.event, rawPayload: parsed.raw });
+  lastWebhookByProvider[providerId] = {
+    receivedAtMs: nowMs(),
+    ok: result.status === 200,
+    gifterName: parsed.event.payload.gifterName,
+    originalAmount: parsed.event.payload.originalAmount,
+    originalCurrency: parsed.event.payload.originalCurrency,
+    creditMs: parsed.event.creditMs,
+  };
+  return {
+    ok: true,
+    status: result.status,
+    body: { ok: result.status === 200, eventId: parsed.event.eventId, grossAmount: parsed.event.grossAmount, creditMs: parsed.event.creditMs, ...result.body },
+  };
+}
+
 const tunnelManager = createTunnelManager({
   dataDir: store.dataDir,
   getLocalPort: () => boundPort,
+  onRelayWebhook: ({ provider, rawBodyBuffer, headers }) => {
+    const ctx = activeCtx();
+    if (!ctx) return;
+    handleInboundWebhook(ctx, { providerId: provider, rawBody: rawBodyBuffer.toString('utf8'), headers, urlTokenValid: true });
+  },
   logger: log,
 });
-const savedCustomTunnel = store.getAppMeta().customTunnelUrl;
-if (savedCustomTunnel) tunnelManager.setCustomUrl(savedCustomTunnel);
+
+function syncTunnelForActiveProfile() {
+  const meta = store.getAppMeta();
+  if (meta.tunnelMode === 'off') {
+    tunnelManager.stop();
+    return;
+  }
+  if (meta.customTunnelUrl && (meta.tunnelMode === 'custom' || !meta.tunnelMode)) {
+    tunnelManager.setCustomUrl(meta.customTunnelUrl);
+    return;
+  }
+  if (meta.tunnelMode === 'cloudflared') return;
+  if (process.env.STREAM_TIMER_DISABLE_RELAY === '1') return;
+  const active = store.getActiveProfile();
+  if (active?.webhookSecret) {
+    tunnelManager.startRelay({ webhookSecret: active.webhookSecret, waitReady: false }).catch(() => {});
+  }
+}
 
 const fxScheduler = createFxScheduler({
   readFxState: () => store.getFxState(),
@@ -805,6 +872,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/app/bootstrap') {
       const meta = store.getAppMeta();
+      const draftWebhookToken = crypto.randomBytes(20).toString('hex');
       return sendJson(res, 200, {
         ...meta,
         port: boundPort,
@@ -815,7 +883,8 @@ const server = http.createServer(async (req, res) => {
         tunnel: tunnelManager.getStatus(),
         appVersion: APP_VERSION,
         updates: updateManager.getStatus(),
-        draftWebhookToken: crypto.randomBytes(20).toString('hex'),
+        draftWebhookToken,
+        draftRelayChannelId: deriveRelayCredentials(draftWebhookToken).channelId,
       });
     }
     if (req.method === 'PUT' && p === '/api/app/settings') {
@@ -841,6 +910,7 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || '{}');
       const created = store.createProfile(body);
       syncSocketsForActiveProfile();
+      syncTunnelForActiveProfile();
       const ctx = activeCtx();
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
@@ -856,6 +926,7 @@ const server = http.createServer(async (req, res) => {
       const switched = store.switchProfile(body.profileId);
       if (!switched) return sendJson(res, 404, { error: 'profile_not_found' });
       syncSocketsForActiveProfile();
+      syncTunnelForActiveProfile();
       const ctx = activeCtx();
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
@@ -880,6 +951,7 @@ const server = http.createServer(async (req, res) => {
       const result = store.deleteProfile(id);
       if (!result.ok) return sendJson(res, 404, result);
       syncSocketsForActiveProfile();
+      syncTunnelForActiveProfile();
       const ctx = activeCtx();
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
@@ -907,6 +979,7 @@ const server = http.createServer(async (req, res) => {
       const imported = store.importProfileBackup(body);
       if (!imported.ok) return sendJson(res, 400, imported);
       syncSocketsForActiveProfile();
+      syncTunnelForActiveProfile();
       const ctx = activeCtx();
       if (ctx) {
         broadcast(readSnapshot(ctx.db));
@@ -943,23 +1016,33 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, fx: next });
     }
 
-    // 6. Tunnel Endpoints (available even during Onboarding Step 6!)
+    // 6. Tunnel & Permanent Relay Endpoints (available even during Onboarding Step 6!)
     if (req.method === 'GET' && p === '/api/tunnel') {
       return sendJson(res, 200, tunnelManager.getStatus());
     }
+    if (req.method === 'POST' && p === '/api/tunnel/relay') {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const sec = ctx?.profile?.webhookSecret || (typeof body.webhookSecret === 'string' ? body.webhookSecret.trim() : '');
+      store.updateAppSettings({ tunnelMode: 'relay', customTunnelUrl: '' });
+      return sendJson(res, 200, await tunnelManager.startRelay({ webhookSecret: sec, waitReady: true, force: true }));
+    }
     if (req.method === 'POST' && p === '/api/tunnel/start') {
+      store.updateAppSettings({ tunnelMode: 'cloudflared', customTunnelUrl: '' });
       return sendJson(res, 200, await tunnelManager.startCloudflared());
     }
     if (req.method === 'POST' && p === '/api/tunnel/custom') {
       const body = JSON.parse(await readBody(req) || '{}');
       const status = tunnelManager.setCustomUrl(body.url || '');
       if (status.mode === 'custom' || status.mode === 'off') {
-        store.updateAppSettings({ customTunnelUrl: status.customUrl || '' });
+        store.updateAppSettings({
+          tunnelMode: status.mode === 'custom' ? 'custom' : 'off',
+          customTunnelUrl: status.customUrl || '',
+        });
       }
       return sendJson(res, 200, status);
     }
     if (req.method === 'POST' && p === '/api/tunnel/stop') {
-      store.updateAppSettings({ customTunnelUrl: '' });
+      store.updateAppSettings({ tunnelMode: 'off', customTunnelUrl: '' });
       return sendJson(res, 200, tunnelManager.stop());
     }
 
@@ -1411,46 +1494,9 @@ const server = http.createServer(async (req, res) => {
       const provId = (segs[0] || '').toLowerCase();
       const urlToken = segs[1] || url.searchParams.get('token') || '';
       const rawBody = await readBody(req);
-      const storedCfg = readIntegrationConfig(ctx.db, provId) || {};
-      const platformSecret = storedCfg.webhookSecret || storedCfg.verificationToken || storedCfg.signingSecret || storedCfg.clientSecret || '';
       const urlTokenValid = Boolean(urlToken && urlToken === ctx.profile.webhookSecret);
-      // Legacy fallback: if hitting /api/ingest/<provider> directly without urlToken and no platformSecret,
-      // allow profile.webhookSecret header verification (preserves unit test & existing relay compatibility).
-      const effectiveSecret = platformSecret || (urlTokenValid ? '' : ctx.profile.webhookSecret);
-      const rules = readDonationRules(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);
-      const parsed = parseWebhookRequest({
-        providerId: provId,
-        rawBody,
-        headers: req.headers,
-        platformSecret: effectiveSecret,
-        urlTokenValid,
-        rulesConfig: rules,
-        fxState: ctx.fx,
-      });
-      recordPayloadLog(ctx.db, {
-        provider: provId,
-        transport: 'webhook',
-        ok: parsed.ok,
-        error: parsed.ok ? null : parsed.error,
-        headers: req.headers,
-        payload: parsed.ok ? parsed.raw : rawBody,
-        mediaDetected: parsed.ok ? mediaHint(parsed.raw, parsed.event.payload.message) : null,
-      });
-      if (!parsed.ok) {
-        lastWebhookByProvider[provId] = { receivedAtMs: nowMs(), ok: false, error: parsed.error };
-        broadcastEvent('activity', { provider: provId, ok: false, error: parsed.error });
-        return sendJson(res, parsed.status, { error: parsed.error });
-      }
-      const result = applyNormalizedDonation({ ...parsed.event, rawPayload: parsed.raw });
-      lastWebhookByProvider[provId] = {
-        receivedAtMs: nowMs(),
-        ok: result.status === 200,
-        gifterName: parsed.event.payload.gifterName,
-        originalAmount: parsed.event.payload.originalAmount,
-        originalCurrency: parsed.event.payload.originalCurrency,
-        creditMs: parsed.event.creditMs,
-      };
-      return sendJson(res, result.status, { ok: result.status === 200, eventId: parsed.event.eventId, grossAmount: parsed.event.grossAmount, creditMs: parsed.event.creditMs, ...result.body });
+      const out = handleInboundWebhook(ctx, { providerId: provId, rawBody, headers: req.headers, urlTokenValid });
+      return sendJson(res, out.status, out.body);
     }
     if (req.method === 'POST' && p === '/api/webhooks/test') {
       const body = JSON.parse(await readBody(req) || '{}');
@@ -1755,8 +1801,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Boot sockets, FX scheduler & the active profile's alert queue
+// Boot sockets, relay, FX scheduler & the active profile's alert queue
 syncSocketsForActiveProfile();
+syncTunnelForActiveProfile();
 alertsQueue.boot(store.getActiveProfile()?.id);
 fxScheduler.start();
 
