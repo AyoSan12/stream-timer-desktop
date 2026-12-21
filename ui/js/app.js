@@ -360,6 +360,7 @@ function switchView(viewId) {
   else if (viewId === 'overlay') { loadOverlay(); loadGoals(); loadAlerts(); renderObsDockPanel(); }
   else if (viewId === 'integrations') loadIntegrations();
   else if (viewId === 'settings') renderFxRatesList();
+  renderMiniPlayer();
 }
 
 function switchGoalTab(tabId = 'progress') {
@@ -3573,6 +3574,28 @@ let obsAlertsRevealed = false;
 let alertSaveTimer = null;
 let alertPatch = { alert: {}, mediashare: {} };
 let alertNowTicker = null;
+let alertVolTimer = null;
+
+const MP_SVG = {
+  pause: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="1"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="1"/></svg>',
+  play: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z"/></svg>',
+  vol: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"/><path d="M11.8 5.2a4 4 0 0 1 0 5.6"/><path d="M13.6 3.5a6.5 6.5 0 0 1 0 9"/></svg>',
+  muted: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"/><path d="M11.5 5.5l3 5M14.5 5.5l-3 5"/></svg>',
+  note: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12.5V4.5l7-1.5v8"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="11" r="1.5"/></svg>',
+};
+
+function fmtMediaClock(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function mediaThumbUrl(cur) {
+  if (cur?.media?.photoKeys?.length) return `/api/media/cache/${encodeURIComponent(cur.media.photoKeys[0])}`;
+  if (cur?.media?.posterUrl && /^https:\/\//i.test(cur.media.posterUrl)) return cur.media.posterUrl;
+  return '';
+}
 
 const ALERT_PRESET_COLORS = {
   midnight: { cardBg: '#1d1d1f', accentColor: '#2997ff', textColor: '#ffffff' },
@@ -3599,6 +3622,7 @@ function switchAlertTab(tabId = 'queue') {
   $('alertPanelPopup').hidden = tabId !== 'popup';
   $('alertPanelMedia').hidden = tabId !== 'media';
   if (tabId === 'popup') ensurePreviewFrame('alPreviewFrame');
+  renderMiniPlayer();
 }
 
 function ensurePreviewFrame(id) {
@@ -3727,13 +3751,85 @@ function alertRowHtml(it, { actions = '' } = {}) {
   </div>`;
 }
 
+function computeNowTiming(cur) {
+  if (!cur) return { elapsedMs: 0, totalMs: 0, pct: 0 };
+  const totalMs = Math.max(1, Number(cur.durationMs) || 8000);
+  const now = Date.now() + alertsQOffsetMs;
+  const rem = alertsQ?.paused
+    ? Math.max(0, Number(cur.remainingMs ?? totalMs))
+    : Math.max(0, Number(cur.endsAtMs) - now);
+  const elapsedMs = Math.max(0, Math.min(totalMs, totalMs - rem));
+  const pct = Math.max(0, Math.min(100, (elapsedMs / totalMs) * 100));
+  return { elapsedMs, totalMs, pct };
+}
+
 function renderAlertNowProgress() {
   const cur = alertsQ?.current;
+  if (!cur) return;
+  const { elapsedMs, totalMs, pct } = computeNowTiming(cur);
+  const timeText = `${fmtMediaClock(elapsedMs)} / ${fmtMediaClock(totalMs)}`;
   const fill = document.querySelector('#alNowCard .al-now-fill');
-  if (!cur || !fill) return;
-  const now = Date.now() + alertsQOffsetMs;
-  const pct = Math.max(0, Math.min(100, ((now - cur.startedAtMs) / Math.max(1, cur.endsAtMs - cur.startedAtMs)) * 100));
-  fill.style.width = `${pct.toFixed(1)}%`;
+  if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+  const nowTime = $('alNowTime');
+  if (nowTime) nowTime.textContent = timeText;
+  const mpFill = $('mpProgressFill');
+  if (mpFill) mpFill.style.width = `${pct.toFixed(1)}%`;
+  const mpTime = $('mpTime');
+  if (mpTime) mpTime.textContent = timeText;
+}
+
+function renderMiniPlayer() {
+  const bar = $('miniMediaBar');
+  if (!bar) return;
+  const q = alertsQ;
+  const onLiveQueue = activeView === 'alerts' && activeAlertTab === 'queue';
+  const hasActivity = Boolean(q && (q.current || q.paused || (q.pendingCount || 0) > 0));
+  const visible = hasActivity && !onLiveQueue;
+  bar.hidden = !visible;
+  document.body.classList.toggle('has-mini-player', visible);
+  if (!visible || !q) return;
+
+  const cur = q.current;
+  const thumbUrl = mediaThumbUrl(cur);
+  const thumbEl = $('mpThumb');
+  thumbEl.innerHTML = thumbUrl ? `<img src="${escHtml(thumbUrl)}" alt="">` : MP_SVG.note;
+
+  const badge = $('mpBadge');
+  if (cur) {
+    badge.hidden = false;
+    badge.innerHTML = `<i style="background:${escHtml(cur.platformDot)}"></i>${escHtml(cur.platformLabel)}`;
+    const kind = cur.media ? (MEDIA_KIND_LABEL[cur.media.kind] || 'Media') : 'Alert';
+    $('mpTitle').textContent = cur.media?.caption ? `${cur.gifterName} - ${cur.media.caption}` : `${cur.gifterName} (${cur.amountText})`;
+    $('mpSub').textContent = `${kind}${cur.message ? ` · ${cur.message}` : ''}`;
+  } else {
+    badge.hidden = true;
+    $('mpTitle').textContent = q.paused ? 'Media Queue Paused' : `${q.pendingCount} queued in Alerts`;
+    $('mpSub').textContent = q.paused ? 'Click Play to resume queue' : 'Preparing next item';
+  }
+
+  const pauseBtn = $('mpPauseBtn');
+  pauseBtn.innerHTML = q.paused ? MP_SVG.play : MP_SVG.pause;
+  pauseBtn.setAttribute('aria-label', q.paused ? 'Resume media' : 'Pause media');
+  $('mpStopBtn').disabled = !cur && q.paused;
+  $('mpRestartBtn').disabled = !cur;
+  $('mpSkipBtn').disabled = !cur;
+
+  const muteBtn = $('mpMuteBtn');
+  muteBtn.innerHTML = q.muted ? MP_SVG.muted : MP_SVG.vol;
+  muteBtn.classList.toggle('is-muted', Boolean(q.muted));
+  muteBtn.setAttribute('aria-label', q.muted ? 'Unmute mediashare' : 'Mute mediashare');
+
+  const vol = Number.isFinite(Number(q.volume)) ? Number(q.volume) : 75;
+  if (document.activeElement !== $('mpVolSlider')) $('mpVolSlider').value = String(vol);
+  $('mpVolVal').textContent = `${vol}%`;
+  $('mpQueuePill').textContent = q.pendingCount > 0 ? `+${q.pendingCount}` : (q.paused ? 'Paused' : 'Live');
+  $('mpQueuePill').className = q.paused ? 'pill pill-warn' : 'pill';
+
+  if (cur) renderAlertNowProgress();
+  else {
+    $('mpProgressFill').style.width = '0%';
+    $('mpTime').textContent = '0:00 / 0:00';
+  }
 }
 
 function renderAlertsQueue() {
@@ -3758,25 +3854,39 @@ function renderAlertsQueue() {
 
   $('alPauseBtn').textContent = q.paused ? 'Resume' : 'Pause';
   $('alMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
+  if ($('alStopBtn')) $('alStopBtn').disabled = !q.current && q.paused;
+  if ($('alRestartBtn')) $('alRestartBtn').disabled = !q.current;
   $('alSkipBtn').disabled = !q.current;
   $('alClearBtn').disabled = q.pendingCount === 0;
+  const vol = Number.isFinite(Number(q.volume)) ? Number(q.volume) : 75;
+  if ($('alVolSlider') && document.activeElement !== $('alVolSlider')) $('alVolSlider').value = String(vol);
+  if ($('alVolVal')) $('alVolVal').textContent = `${vol}%`;
 
   const cur = q.current;
-  $('alNowState').textContent = q.paused && !cur ? 'Paused' : (cur ? 'Playing' : 'Idle');
-  $('alNowState').className = cur ? 'pill pill-ok' : (q.paused ? 'pill pill-warn' : 'pill');
+  $('alNowState').textContent = q.paused ? 'Paused' : (cur ? 'Playing' : 'Idle');
+  $('alNowState').className = q.paused ? 'pill pill-warn' : (cur ? 'pill pill-ok' : 'pill');
   const box = $('alNowCard');
   if (!cur) {
-    box.innerHTML = `<div class="al-now-empty">${q.paused ? 'Queue paused. New donations wait in Up Next.' : 'Waiting for the next donation…'}</div>`;
+    box.innerHTML = `<div class="al-now-empty">${q.paused ? 'Queue paused. Click Resume or Replay to continue.' : 'Waiting for the next donation…'}</div>`;
   } else {
     const kind = cur.media ? (MEDIA_KIND_LABEL[cur.media.kind] || 'Media') : (cur.note ? `Text alert · ${String(cur.note).replace(/_/g, ' ')}` : 'Text alert');
-    box.innerHTML = `<div class="al-now-head">
-        <span class="al-badge"><i style="background:${escHtml(cur.platformDot)}"></i>${escHtml(cur.platformLabel)}</span>
-        <span class="al-now-amt">${escHtml(cur.amountText)}</span>
-      </div>
-      <div class="al-now-donor">${escHtml(cur.gifterName)}</div>
-      ${cur.message ? `<div class="al-now-msg">${escHtml(cur.message)}</div>` : ''}
-      <div class="al-now-meta"><span>${escHtml(kind)}</span><span>·</span><span>${Math.round(cur.durationMs / 1000)}s</span>${cur.media?.authorHandle ? `<span>·</span><span>@${escHtml(cur.media.authorHandle)}</span>` : ''}</div>
-      <div class="al-now-track"><div class="al-now-fill"></div></div>`;
+    const thumb = mediaThumbUrl(cur);
+    box.innerHTML = `<div class="al-now-wrap">
+        ${thumb ? `<img class="al-now-thumb" src="${escHtml(thumb)}" alt="">` : ''}
+        <div class="al-now-body">
+          <div class="al-now-head">
+            <span class="al-badge"><i style="background:${escHtml(cur.platformDot)}"></i>${escHtml(cur.platformLabel)}</span>
+            <span class="al-now-amt">${escHtml(cur.amountText)}</span>
+          </div>
+          <div class="al-now-donor">${escHtml(cur.gifterName)}${cur.media?.caption ? ` · ${escHtml(cur.media.caption)}` : ''}</div>
+          ${cur.message ? `<div class="al-now-msg">${escHtml(cur.message)}</div>` : ''}
+          <div class="al-now-time-row">
+            <div class="al-now-meta"><span>${escHtml(kind)}</span>${cur.media?.authorHandle ? `<span>·</span><span>@${escHtml(cur.media.authorHandle)}</span>` : ''}</div>
+            <span id="alNowTime" class="al-now-time">0:00 / ${fmtMediaClock(cur.durationMs)}</span>
+          </div>
+          <div class="al-now-track"><div class="al-now-fill"></div></div>
+        </div>
+      </div>`;
     renderAlertNowProgress();
   }
 
@@ -3787,6 +3897,7 @@ function renderAlertsQueue() {
   $('alRecentList').innerHTML = q.recent.length
     ? q.recent.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-replay="${escHtml(it.itemId)}" aria-label="Replay alert from ${escHtml(it.gifterName)}">Replay</button>` })).join('')
     : '<div class="al-empty">No alerts played yet.</div>';
+  renderMiniPlayer();
 }
 
 function renderObsAlertsPanel() {
@@ -3811,10 +3922,21 @@ function ingestAlertsQueue(q) {
   alertsQ = q;
 }
 
-async function alertControl(action, itemId = null) {
-  const r = await api('/api/alerts/control', { method: 'POST', body: itemId ? { action, itemId } : { action } });
+async function alertControl(action, itemId = null, extra = {}) {
+  const body = { action, ...(itemId ? { itemId } : {}), ...extra };
+  const r = await api('/api/alerts/control', { method: 'POST', body });
   if (r.ok && r.data?.snapshot) { ingestAlertsQueue(r.data.snapshot); renderAlertsQueue(); }
   else if (!r.ok) showToast('Nothing to do right now');
+}
+
+function handleLiveVolumeInput(raw) {
+  const val = Math.max(0, Math.min(100, Math.round(Number(raw) || 0)));
+  if ($('alVolSlider') && document.activeElement !== $('alVolSlider')) $('alVolSlider').value = String(val);
+  if ($('mpVolSlider') && document.activeElement !== $('mpVolSlider')) $('mpVolSlider').value = String(val);
+  if ($('alVolVal')) $('alVolVal').textContent = `${val}%`;
+  if ($('mpVolVal')) $('mpVolVal').textContent = `${val}%`;
+  if (alertVolTimer) clearTimeout(alertVolTimer);
+  alertVolTimer = setTimeout(() => { alertVolTimer = null; alertControl('volume', null, { volume: val }); }, 120);
 }
 
 async function sendAlertTest(kind) {
@@ -3868,9 +3990,19 @@ function bindAlertsEvents() {
     if (ev.origin === window.location.origin && ev.data?.type === 'alerts-preview-ready') postAlertPreview({ animate: true });
   });
   $('alPauseBtn').addEventListener('click', () => alertControl(alertsQ?.paused ? 'resume' : 'pause'));
+  $('alStopBtn')?.addEventListener('click', () => alertControl('stop'));
+  $('alRestartBtn')?.addEventListener('click', () => alertControl('restart'));
   $('alSkipBtn').addEventListener('click', () => alertControl('skip'));
   $('alMuteBtn').addEventListener('click', () => alertControl(alertsQ?.muted ? 'unmute' : 'mute'));
   $('alClearBtn').addEventListener('click', () => alertControl('clear'));
+  $('alVolSlider')?.addEventListener('input', (e) => handleLiveVolumeInput(e.target.value));
+  $('mpInfoBtn')?.addEventListener('click', () => { switchView('alerts'); switchAlertTab('queue'); });
+  $('mpPauseBtn')?.addEventListener('click', () => alertControl(alertsQ?.paused ? 'resume' : 'pause'));
+  $('mpStopBtn')?.addEventListener('click', () => alertControl('stop'));
+  $('mpRestartBtn')?.addEventListener('click', () => alertControl('restart'));
+  $('mpSkipBtn')?.addEventListener('click', () => alertControl('skip'));
+  $('mpMuteBtn')?.addEventListener('click', () => alertControl(alertsQ?.muted ? 'unmute' : 'mute'));
+  $('mpVolSlider')?.addEventListener('input', (e) => handleLiveVolumeInput(e.target.value));
   $('alUpNextList').addEventListener('click', (e) => { const b = e.target.closest('[data-al-remove]'); if (b) alertControl('skip', b.dataset.alRemove); });
   $('alRecentList').addEventListener('click', (e) => { const b = e.target.closest('[data-al-replay]'); if (b) { alertControl('replay', b.dataset.alReplay); showToast('Replay queued'); } });
   $('alTestAlertBtn').addEventListener('click', () => sendAlertTest('alert'));

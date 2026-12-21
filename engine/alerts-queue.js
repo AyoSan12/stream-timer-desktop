@@ -104,13 +104,14 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
   function ctrl(profileId) {
     let c = ctrls.get(profileId);
     if (c) return c;
-    c = { profileId, paused: false, muted: false, current: null, starting: false, watchdog: null, prefetch: new Map() };
+    c = { profileId, paused: false, muted: false, volume: null, current: null, starting: false, watchdog: null, prefetch: new Map() };
     ctrls.set(profileId, c);
     const ctx = ctxFor(profileId);
     if (ctx) {
-      // Crash / restart recovery: re-queue the interrupted item, drop stale backlog.
+      // Crash / restart recovery: interrupted playing items stay skipped (no zombie replay), only prefetching returns to pending.
       const now = nowMs();
-      ctx.db.prepare(`UPDATE alert_queue SET status = 'pending' WHERE status IN ('playing', 'prefetching')`).run();
+      ctx.db.prepare(`UPDATE alert_queue SET status = 'skipped', error_reason = 'interrupted', finished_at_ms = ? WHERE status = 'playing'`).run(now);
+      ctx.db.prepare(`UPDATE alert_queue SET status = 'pending' WHERE status = 'prefetching'`).run();
       ctx.db.prepare(`UPDATE alert_queue SET status = 'skipped', error_reason = 'stale', finished_at_ms = ? WHERE status = 'pending' AND created_at_ms < ?`)
         .run(now, now - STALE_PENDING_MS);
     }
@@ -174,13 +175,20 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     const pendingCount = ctx.db.prepare(`SELECT COUNT(*) AS n FROM alert_queue WHERE status IN ('pending', 'prefetching')`).get().n;
     const recent = ctx.db.prepare(`SELECT * FROM alert_queue WHERE status IN ('done', 'skipped', 'failed') ORDER BY finished_at_ms DESC, rowid DESC LIMIT 10`).all().map(rowToItem);
     let current = null;
+    const now = nowMs();
     if (c.current) {
       const cur = c.current;
+      const rem = c.paused ? Math.max(0, cur.remainingMs ?? cur.durationMs) : Math.max(0, cur.endsAtMs - now);
+      const elapsed = Math.max(0, cur.durationMs - rem);
       current = {
         ...decorate(cur, ctx),
+        playSeq: cur.playSeq || 0,
         startedAtMs: cur.startedAtMs,
         endsAtMs: cur.endsAtMs,
         durationMs: cur.durationMs,
+        remainingMs: rem,
+        elapsedMs: elapsed,
+        paused: Boolean(c.paused),
         textHidden: Boolean(cur.meta.textHidden),
         media: cur.media,
         animationIn: alert.animationIn,
@@ -192,9 +200,10 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     }
     return {
       profileId,
-      serverNowMs: nowMs(),
+      serverNowMs: now,
       paused: c.paused,
       muted: c.muted,
+      volume: c.current?.media?.volume ?? c.volume ?? 75,
       current,
       pending: pending.map((it) => decorate(it, ctx)),
       pendingCount,
@@ -309,11 +318,23 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
   function start(c, item, prep, ctx) {
     const now = nowMs();
     const animMs = ctx.cfg.alert.animationDurationMs;
+    const media = prep.media && c.volume !== null ? { ...prep.media, volume: c.volume } : prep.media;
     const meta = { ...item.meta, resolved: prep.resolved || item.meta.resolved || null, note: prep.note };
     setRow(ctx.db, item.itemId, {
       status: 'playing', started_at_ms: now, duration_ms: prep.durationMs, media_json: JSON.stringify(meta), error_reason: prep.note,
     });
-    c.current = { ...item, meta, status: 'playing', media: prep.media, durationMs: prep.durationMs, startedAtMs: now, endsAtMs: now + animMs + prep.durationMs };
+    c.current = {
+      ...item,
+      meta,
+      status: 'playing',
+      media,
+      playSeq: 0,
+      durationMs: prep.durationMs,
+      remainingMs: prep.durationMs,
+      startedAtMs: now,
+      endsAtMs: now + animMs + prep.durationMs,
+      pausedAtMs: null,
+    };
     armWatchdog(c, ctx);
   }
 
@@ -387,14 +408,67 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     }
   }
 
-  function control(profileId, { action, itemId = null } = {}) {
+  function control(profileId, { action, itemId = null, volume = null } = {}) {
     const c = ctrl(profileId);
     const ctx = ctxFor(profileId);
     if (!ctx) return { ok: false, error: 'no_profile' };
     const now = nowMs();
     switch (action) {
-      case 'pause': c.paused = true; break;
-      case 'resume': c.paused = false; kick(profileId); break;
+      case 'pause': {
+        if (!c.paused) {
+          c.paused = true;
+          if (c.current) {
+            c.current.remainingMs = Math.max(500, c.current.endsAtMs - now);
+            c.current.pausedAtMs = now;
+          }
+          if (c.watchdog) { clearTimeout(c.watchdog); c.watchdog = null; }
+        }
+        break;
+      }
+      case 'resume': {
+        c.paused = false;
+        if (c.current) {
+          const rem = Math.max(500, c.current.remainingMs ?? c.current.durationMs);
+          c.current.endsAtMs = now + rem;
+          c.current.startedAtMs = c.current.endsAtMs - c.current.durationMs;
+          c.current.pausedAtMs = null;
+          armWatchdog(c, ctx);
+        } else {
+          kick(profileId);
+        }
+        break;
+      }
+      case 'stop': {
+        c.paused = true;
+        if (c.current) {
+          finish(profileId, c.current.itemId, 'skipped', 'stopped');
+          return { ok: true, snapshot: snapshot(profileId) };
+        }
+        break;
+      }
+      case 'restart': {
+        if (!c.current) return { ok: false, error: 'nothing_playing' };
+        c.paused = false;
+        const animMs = ctx.cfg.alert.animationDurationMs;
+        c.current.playSeq = (c.current.playSeq || 0) + 1;
+        c.current.startedAtMs = now;
+        c.current.remainingMs = c.current.durationMs;
+        c.current.endsAtMs = now + animMs + c.current.durationMs;
+        c.current.pausedAtMs = null;
+        armWatchdog(c, ctx);
+        break;
+      }
+      case 'volume': {
+        const num = Number(volume);
+        if (!Number.isFinite(num)) return { ok: false, error: 'invalid_volume' };
+        const clamped = Math.max(0, Math.min(100, Math.round(num)));
+        c.volume = clamped;
+        if (clamped > 0 && c.muted) c.muted = false;
+        if (c.current && c.current.media) {
+          c.current.media = { ...c.current.media, volume: clamped };
+        }
+        break;
+      }
       case 'mute': c.muted = true; break;
       case 'unmute': c.muted = false; break;
       case 'skip': {
@@ -467,11 +541,62 @@ export function createAlertsQueue({ store, broadcastEvent, resolver, ytdlp, logg
     return { ok: true };
   }
 
+  function reportDuration(profileId, { itemId, actualDurationSec } = {}) {
+    const c = ctrl(profileId);
+    if (!c.current || c.current.itemId !== itemId || !c.current.media) return { ok: true, ignored: true };
+    const sec = Number(actualDurationSec);
+    if (!Number.isFinite(sec) || sec <= 0) return { ok: true, ignored: true };
+    const ctx = ctxFor(profileId);
+    if (!ctx) return { ok: true, ignored: true };
+    const calc = calculateMediaPlayback({
+      media: { sourceType: c.current.media.sourceType, photos: c.current.media.photoKeys },
+      mediaKind: 'video',
+      actualDurationSec: sec,
+      grossAmount: c.current.grossAmount,
+      mediashareConfig: ctx.cfg.mediashare,
+    });
+    if (calc.allowMedia) {
+      const now = nowMs();
+      const newDurMs = calc.durationSec * 1000;
+      c.current.media = { ...c.current.media, actualDurationSec: sec, durationSec: calc.durationSec };
+      if (newDurMs < c.current.durationMs) {
+        const elapsed = c.paused
+          ? Math.max(0, c.current.durationMs - (c.current.remainingMs ?? c.current.durationMs))
+          : Math.max(0, now - c.current.startedAtMs);
+        const newRem = Math.max(500, newDurMs - elapsed);
+        c.current.durationMs = newDurMs;
+        c.current.remainingMs = newRem;
+        if (!c.paused) {
+          c.current.endsAtMs = now + newRem;
+          armWatchdog(c, ctx);
+        }
+        setRow(ctx.db, itemId, { duration_ms: newDurMs });
+        emit(profileId);
+      }
+    }
+    return { ok: true, durationMs: c.current.durationMs };
+  }
+
+  function shutdownAll() {
+    const now = nowMs();
+    for (const [profileId, c] of ctrls.entries()) {
+      if (c.watchdog) { clearTimeout(c.watchdog); c.watchdog = null; }
+      if (c.current) {
+        const ctx = ctxFor(profileId);
+        if (ctx) {
+          try { setRow(ctx.db, c.current.itemId, { status: 'skipped', error_reason: 'interrupted', finished_at_ms: now }); } catch { /* closing */ }
+        }
+        c.current = null;
+        emit(profileId);
+      }
+    }
+  }
+
   function boot(profileId) {
     if (!profileId) return;
     ctrl(profileId);
     kick(profileId);
   }
 
-  return { enqueue, control, ack, snapshot, emit, boot, kick };
+  return { enqueue, control, ack, reportDuration, shutdownAll, snapshot, emit, boot, kick };
 }

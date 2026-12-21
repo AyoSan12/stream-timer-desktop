@@ -1580,12 +1580,20 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && p === '/api/alerts/control') {
         const body = JSON.parse(await readBody(req) || '{}');
-        const out = alertsQueue.control(pid, { action: String(body.action || ''), itemId: typeof body.itemId === 'string' ? body.itemId : null });
+        const out = alertsQueue.control(pid, {
+          action: String(body.action || ''),
+          itemId: typeof body.itemId === 'string' ? body.itemId : null,
+          volume: body.volume,
+        });
         return sendJson(res, out.ok ? 200 : 400, out);
       }
       if (req.method === 'POST' && p === '/api/alerts/ack') {
         const body = JSON.parse(await readBody(req) || '{}');
         return sendJson(res, 200, alertsQueue.ack(pid, { itemId: String(body.itemId || ''), outcome: body.outcome === 'media_error' ? 'media_error' : 'done' }));
+      }
+      if (req.method === 'POST' && p === '/api/alerts/duration') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        return sendJson(res, 200, alertsQueue.reportDuration(pid, { itemId: String(body.itemId || ''), actualDurationSec: body.actualDurationSec }));
       }
       if (req.method === 'POST' && p === '/api/alerts/test') {
         const body = JSON.parse(await readBody(req) || '{}');
@@ -1780,6 +1788,7 @@ await listenWithFallback(portPlan);
 log('listen', { host: HOST, port: boundPort, dataDir: store.dataDir, node: process.version, pid: process.pid });
 
 function shutdown() {
+  alertsQueue.shutdownAll();
   stopAllSockets();
   fxScheduler.stop();
   tunnelManager.stop();

@@ -54,6 +54,7 @@
     </div>
     <div class="dock-btn-grid dock-alert-btns">
       <button id="dockAlertPauseBtn" type="button" class="dock-btn">Pause</button>
+      <button id="dockAlertStopBtn" type="button" class="dock-btn" style="color:var(--danger);">Stop</button>
       <button id="dockAlertSkipBtn" type="button" class="dock-btn">Skip</button>
       <button id="dockAlertMuteBtn" type="button" class="dock-btn">Mute</button>
     </div>
@@ -206,6 +207,11 @@ document.getElementById('dockGoalAddBtn').addEventListener('click', async () => 
   inp.value = '';
 });
 
+function fmtClockShort(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 function renderAlerts() {
   const q = alerts || { paused: false, muted: false, current: null, pendingCount: 0 };
   const pill = document.getElementById('dockAlertPill');
@@ -214,9 +220,12 @@ function renderAlerts() {
   const cur = q.current;
   const media = cur && cur.media ? ` · ${cur.media.kind === 'images' ? 'Photos' : (cur.media.kind === 'youtube' ? 'YouTube' : 'Video')}` : '';
   document.getElementById('dockAlertNow').textContent = cur ? `${cur.gifterName}${media}` : 'Idle';
-  document.getElementById('dockAlertQueued').textContent = `${q.pendingCount || 0} queued`;
+  const remPart = cur ? fmtClockShort(cur.remainingMs ?? cur.durationMs) : '';
+  const qPart = `${q.pendingCount || 0} queued`;
+  document.getElementById('dockAlertQueued').textContent = remPart ? `${remPart} · ${qPart}` : qPart;
   document.getElementById('dockAlertPauseBtn').textContent = q.paused ? 'Resume' : 'Pause';
   document.getElementById('dockAlertMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
+  document.getElementById('dockAlertStopBtn').disabled = !cur && Boolean(q.paused);
   document.getElementById('dockAlertSkipBtn').disabled = !cur;
 }
 async function alertControl(action) {
@@ -224,6 +233,7 @@ async function alertControl(action) {
   if (res?.snapshot) { alerts = res.snapshot; renderAlerts(); }
 }
 document.getElementById('dockAlertPauseBtn').addEventListener('click', () => alertControl(alerts?.paused ? 'resume' : 'pause'));
+document.getElementById('dockAlertStopBtn').addEventListener('click', () => alertControl('stop'));
 document.getElementById('dockAlertSkipBtn').addEventListener('click', () => alertControl('skip'));
 document.getElementById('dockAlertMuteBtn').addEventListener('click', () => alertControl(alerts?.muted ? 'unmute' : 'mute'));
 

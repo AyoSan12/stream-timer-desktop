@@ -17,9 +17,21 @@ const stage = document.getElementById('stage');
 let config = boot.config || { alert: {}, mediashare: {} };
 let queue = boot.queue || null;
 let serverOffsetMs = queue && queue.serverNowMs ? queue.serverNowMs - Date.now() : 0;
-let shown = null; // { itemId, el, outTimer, slideTimer, video, yt, leaving }
+let shown = null; // { itemId, playKey, el, outTimer, slideTimer, progTimer, stopSlides, startSlides, progressBar, durationReported, video, yt, leaving }
 let knownAppVersion = null;
 let audioCtx = null;
+let disconnectTimer = null;
+const retiredKeys = new Set();
+
+const playKeyFor = (cur) => (cur ? `${cur.itemId}:${cur.playSeq || 0}` : '');
+function retireKey(key) {
+  if (!key) return;
+  retiredKeys.add(key);
+  if (retiredKeys.size > 120) retiredKeys.delete(retiredKeys.values().next().value);
+}
+function clearDisconnect() {
+  if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+}
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const serverNow = () => Date.now() + serverOffsetMs;
@@ -124,6 +136,24 @@ function mediaFailed(itemId) {
   }
 }
 
+function reportDurationOnce(holder, itemId, sec) {
+  if (PREVIEW || holder.durationReported) return;
+  const d = Number(sec);
+  if (!Number.isFinite(d) || d <= 0) return;
+  holder.durationReported = true;
+  post('/api/alerts/duration', { itemId, actualDurationSec: d });
+}
+
+function updateProgressBar(holder, cur) {
+  if (PREVIEW || !holder?.progressBar || !cur) return;
+  const total = Math.max(500, Number(cur.durationMs) || 8000);
+  const rem = queue?.paused
+    ? Math.max(0, Number(cur.remainingMs ?? total))
+    : Math.max(0, Number(cur.endsAtMs) - serverNow());
+  const ratio = Math.max(0, Math.min(1, rem / total));
+  holder.progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+}
+
 function buildMedia(cur, holder) {
   const m = cur.media;
   const frame = document.createElement('div');
@@ -152,24 +182,32 @@ function buildMedia(cur, holder) {
       });
       frame.appendChild(dots);
       let idx = 0;
-      holder.slideTimer = setInterval(() => {
-        idx = (idx + 1) % keys.length;
-        track.querySelectorAll('.slide-img').forEach((el, i) => el.classList.toggle('is-active', i === idx));
-        dots.querySelectorAll('.slide-dot').forEach((el, i) => el.classList.toggle('is-active', i === idx));
-      }, Math.max(1500, Number(m.slideIntervalMs) || 3000));
+      holder.stopSlides = () => { if (holder.slideTimer) { clearInterval(holder.slideTimer); holder.slideTimer = null; } };
+      holder.startSlides = () => {
+        if (holder.slideTimer || queue?.paused) return;
+        holder.slideTimer = setInterval(() => {
+          idx = (idx + 1) % keys.length;
+          track.querySelectorAll('.slide-img').forEach((el, i) => el.classList.toggle('is-active', i === idx));
+          dots.querySelectorAll('.slide-dot').forEach((el, i) => el.classList.toggle('is-active', i === idx));
+        }, Math.max(1500, Number(m.slideIntervalMs) || 3000));
+      };
+      holder.startSlides();
     }
   } else if (m.kind === 'video') {
     const v = document.createElement('video');
     v.src = m.srcKey ? mediaUrl(m.srcKey) : m.remoteSrc;
-    v.autoplay = true;
+    v.autoplay = !queue?.paused;
     v.playsInline = true;
     v.loop = Boolean(m.loop);
     v.preload = 'auto';
     v.muted = Boolean(queue?.muted);
-    v.volume = Math.max(0, Math.min(1, (Number(m.volume) || 0) / 100));
+    v.volume = Math.max(0, Math.min(1, (Number(m.volume ?? queue?.volume ?? 75)) / 100));
     v.setAttribute('aria-label', 'Shared video');
     v.onerror = () => mediaFailed(cur.itemId);
-    v.play().catch(() => { v.muted = true; v.play().catch(() => mediaFailed(cur.itemId)); });
+    v.onended = () => {
+      if (!m.loop && shown === holder && !holder.leaving) leave(holder, { ack: MODE === 'alerts' || Boolean(cur.media) });
+    };
+    if (!queue?.paused) v.play().catch(() => { v.muted = true; v.play().catch(() => mediaFailed(cur.itemId)); });
     holder.video = v;
     frame.appendChild(v);
   } else if (m.kind === 'youtube') {
@@ -185,13 +223,23 @@ function buildMedia(cur, holder) {
         playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, modestbranding: 1, enablejsapi: 1, origin: window.location.origin, start: Math.max(0, Number(m.startSec) || 0) },
         events: {
           onReady: (e) => {
-            e.target.setVolume(Math.max(0, Math.min(100, Number(m.volume) || 0)));
+            const vol = Math.max(0, Math.min(100, Number(m.volume ?? queue?.volume ?? 75)));
+            e.target.setVolume(vol);
             if (queue?.muted) e.target.mute();
-            e.target.playVideo();
+            const dur = typeof e.target.getDuration === 'function' ? e.target.getDuration() : 0;
+            if (dur > 0) reportDurationOnce(holder, cur.itemId, dur);
+            if (queue?.paused) e.target.pauseVideo();
+            else e.target.playVideo();
           },
-          // Video ended before the paid duration: exit instead of holding YouTube's end screen.
+          // Sync actual YouTube duration when playback starts, honor pause, and exit on ENDED.
           onStateChange: (e) => {
-            if (e.data === 0 && shown === holder && !holder.leaving) leave(holder, { ack: MODE === 'alerts' || Boolean(cur.media) });
+            if (e.data === 1) {
+              const dur = typeof e.target.getDuration === 'function' ? e.target.getDuration() : 0;
+              if (dur > 0) reportDurationOnce(holder, cur.itemId, dur);
+              if (queue?.paused) e.target.pauseVideo();
+            } else if (e.data === 0 && shown === holder && !holder.leaving) {
+              leave(holder, { ack: MODE === 'alerts' || Boolean(cur.media) });
+            }
           },
           onError: () => mediaFailed(cur.itemId),
         },
@@ -221,7 +269,11 @@ function buildCard(cur) {
   el.style.setProperty('--text-color', a.textColor || '#ffffff');
   el.style.setProperty('--progress-ms', `${remaining}ms`);
 
-  const holder = { itemId: cur.itemId, el, outTimer: null, slideTimer: null, video: null, yt: null, leaving: false, failed: false };
+  const holder = {
+    itemId: cur.itemId, playKey: playKeyFor(cur), el, outTimer: null, slideTimer: null, progTimer: null,
+    stopSlides: null, startSlides: null, progressBar: null, durationReported: false,
+    video: null, yt: null, leaving: false, failed: false,
+  };
   if (hasMedia) el.appendChild(buildMedia(cur, holder));
 
   const body = document.createElement('div');
@@ -241,6 +293,14 @@ function buildCard(cur) {
     const prog = document.createElement('div');
     prog.className = 'alert-progress';
     prog.innerHTML = '<div class="alert-progress-bar"></div>';
+    holder.progressBar = prog.firstElementChild;
+    if (!PREVIEW) {
+      holder.progressBar.style.animation = 'none';
+      updateProgressBar(holder, cur);
+      holder.progTimer = setInterval(() => {
+        if (shown === holder && queue?.current && !holder.leaving) updateProgressBar(holder, queue.current);
+      }, 250);
+    }
     el.appendChild(prog);
   }
   return holder;
@@ -249,6 +309,7 @@ function buildCard(cur) {
 function teardown(holder) {
   clearTimeout(holder.outTimer);
   clearInterval(holder.slideTimer);
+  clearInterval(holder.progTimer);
   if (holder.video) { try { holder.video.pause(); holder.video.removeAttribute('src'); holder.video.load(); } catch { /* ignore */ } }
   if (holder.yt) { try { holder.yt.destroy(); } catch { /* ignore */ } }
   holder.el.remove();
@@ -258,6 +319,9 @@ function leave(holder, { ack }) {
   if (holder.leaving) return;
   holder.leaving = true;
   clearTimeout(holder.outTimer);
+  clearInterval(holder.progTimer);
+  holder.stopSlides?.();
+  if (ack) retireKey(holder.playKey);
   const el = holder.el;
   const outName = el.dataset.animOut || 'fade';
   el.className = el.className.replace(/\banim-in-[a-z-]+/, `anim-out-${outName}`);
@@ -276,34 +340,71 @@ function shouldDisplay(cur) {
   return !(cur.textHidden && !showMedia);
 }
 
+function syncShownPlayback(holder, cur) {
+  const isPaused = Boolean(queue?.paused);
+  holder.el.classList.toggle('is-paused', isPaused);
+  const vol = Math.max(0, Math.min(100, Number(cur.media?.volume ?? queue?.volume ?? 75)));
+  if (holder.video) {
+    holder.video.muted = Boolean(queue?.muted);
+    holder.video.volume = vol / 100;
+    if (isPaused && !holder.video.paused) { try { holder.video.pause(); } catch { /* ignore */ } }
+    else if (!isPaused && holder.video.paused) { holder.video.play().catch(() => {}); }
+  }
+  if (holder.yt) {
+    try {
+      if (typeof holder.yt.setVolume === 'function') holder.yt.setVolume(vol);
+      if (queue?.muted) holder.yt.mute?.(); else holder.yt.unMute?.();
+      if (isPaused && typeof holder.yt.pauseVideo === 'function') holder.yt.pauseVideo();
+      else if (!isPaused && typeof holder.yt.playVideo === 'function') holder.yt.playVideo();
+    } catch { /* ignore */ }
+  }
+  if (isPaused) {
+    clearTimeout(holder.outTimer);
+    holder.outTimer = null;
+    holder.stopSlides?.();
+  } else {
+    holder.startSlides?.();
+    schedule(holder, cur);
+  }
+  updateProgressBar(holder, cur);
+}
+
 function render() {
   applyStageConfig();
   const cur = queue && queue.current;
+  const nextKey = playKeyFor(cur);
+  if (cur && retiredKeys.has(nextKey)) return;
   if (shown) {
-    if (!cur || cur.itemId !== shown.itemId) {
-      leave(shown, { ack: false }); // server already moved on (skip / watchdog / other overlay ack)
-      return;
-    }
-    // same item: live mute / media fallback updates
-    if (shown.video) shown.video.muted = Boolean(queue.muted);
-    if (shown.yt && shown.yt.mute) { try { if (queue.muted) shown.yt.mute(); else shown.yt.unMute(); } catch { /* ignore */ } }
-    if (!cur.media && shown.hadMedia && !shown.leaving) {
+    if (!cur || nextKey !== shown.playKey) {
+      if (cur && cur.itemId === shown.itemId) {
+        teardown(shown);
+        shown = null;
+      } else {
+        leave(shown, { ack: false }); // server already moved on (skip / stop / watchdog / other overlay ack)
+        return;
+      }
+    } else if (!cur.media && shown.hadMedia && !shown.leaving) {
       teardown(shown);
       shown = null;
     } else {
-      schedule(shown, cur);
+      syncShownPlayback(shown, cur);
       return;
     }
   }
   if (!shouldDisplay(cur)) return;
-  const remaining = cur.endsAtMs - serverNow();
-  if (remaining < 300) { if (MODE === 'alerts' || cur.media) post('/api/alerts/ack', { itemId: cur.itemId, outcome: 'done' }); return; }
+  const remaining = queue?.paused ? Number(cur.remainingMs ?? cur.durationMs ?? 8000) : (cur.endsAtMs - serverNow());
+  if (remaining < 300) {
+    retireKey(nextKey);
+    if (MODE === 'alerts' || cur.media) post('/api/alerts/ack', { itemId: cur.itemId, outcome: 'done' });
+    return;
+  }
   const holder = buildCard(cur);
   holder.hadMedia = Boolean(cur.media);
+  if (queue?.paused) holder.el.classList.add('is-paused');
   stage.replaceChildren(holder.el);
   shown = holder;
   playSound(cur);
-  schedule(holder, cur);
+  if (!queue?.paused) schedule(holder, cur);
 }
 
 function schedule(holder, cur) {
@@ -342,17 +443,36 @@ const streamQs = new URLSearchParams(scopeQs);
 streamQs.set('role', 'obs');
 streamQs.set('widget', MODE);
 const es = new EventSource(`/api/stream?${streamQs.toString()}`);
+es.onopen = clearDisconnect;
 es.addEventListener('hello', (ev) => {
+  clearDisconnect();
   try {
     const info = JSON.parse(ev.data);
     if (knownAppVersion && info.appVersion && info.appVersion !== knownAppVersion) { window.location.reload(); return; }
     if (info.appVersion) knownAppVersion = info.appVersion;
   } catch { /* ignore */ }
 });
-es.addEventListener('alerts', (ev) => { try { ingestQueue(JSON.parse(ev.data)); } catch { /* ignore */ } });
+es.addEventListener('alerts', (ev) => { clearDisconnect(); try { ingestQueue(JSON.parse(ev.data)); } catch { /* ignore */ } });
 es.addEventListener('alerts-config', (ev) => {
   try { config = JSON.parse(ev.data) || config; applyStageConfig(); } catch { /* ignore */ }
 });
+// If the desktop app shuts down while OBS stays open, stop playback after a brief grace window.
+es.onerror = () => {
+  if (!disconnectTimer) {
+    disconnectTimer = setTimeout(() => {
+      disconnectTimer = null;
+      if (es.readyState !== EventSource.OPEN) {
+        if (shown) { teardown(shown); shown = null; }
+        queue = null;
+      }
+    }, 2500);
+  }
+};
 }
 
-window.__alertsPlayer = { get queue() { return queue; }, get shownItemId() { return shown ? shown.itemId : null; } };
+window.__alertsPlayer = {
+  get queue() { return queue; },
+  get shownItemId() { return shown ? shown.itemId : null; },
+  get playKey() { return shown ? shown.playKey : null; },
+  get paused() { return Boolean(shown?.el.classList.contains('is-paused')); },
+};

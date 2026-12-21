@@ -55,6 +55,7 @@ html[data-bg="color"], html[data-bg="color"] body { background: var(--bg-color, 
 /* Progress */
 .alert-progress { height: 3px; background: rgba(255,255,255,0.08); }
 .alert-progress-bar { height: 100%; width: 100%; background: var(--accent, #2997ff); transform-origin: left center; animation: alert-progress-run var(--progress-ms, 8000ms) linear forwards; }
+.alert-shell.is-paused .alert-progress-bar { animation-play-state: paused; }
 @keyframes alert-progress-run { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 /* Animations in */

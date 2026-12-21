@@ -207,5 +207,5 @@ html, body {
   align-items: center;
 }
 
-.dock-alert-btns { grid-template-columns: repeat(3, 1fr); margin-top: 8px; }
+.dock-alert-btns { grid-template-columns: repeat(4, 1fr); margin-top: 8px; }
 .dock-btn:disabled { opacity: 0.45; cursor: default; }

@@ -805,11 +805,20 @@
           <div id="alNowCard" class="al-now">
             <div class="al-now-empty">Waiting for the next donation…</div>
           </div>
-          <div class="btn-row" style="margin-top:12px;">
-            <button id="alPauseBtn" type="button" class="btn btn-dark btn-pill btn-sm">Pause</button>
-            <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm">Skip</button>
-            <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm">Mute</button>
-            <button id="alClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear Queue</button>
+          <div class="btn-row" style="margin-top:12px;flex-wrap:wrap;justify-content:space-between;">
+            <div class="btn-row">
+              <button id="alPauseBtn" type="button" class="btn btn-dark btn-pill btn-sm">Pause</button>
+              <button id="alStopBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Stop</button>
+              <button id="alRestartBtn" type="button" class="btn btn-pill btn-sm">Restart</button>
+              <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm">Skip</button>
+              <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm">Mute</button>
+              <button id="alClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear Queue</button>
+            </div>
+            <label class="al-vol-inline" aria-label="Live mediashare volume">
+              <span class="helper-text" style="font-weight:600;">Vol</span>
+              <input id="alVolSlider" class="mp-vol-slider" type="range" min="0" max="100" step="1" value="75" aria-label="Live mediashare volume">
+              <span id="alVolVal" class="mini-player-vol">75%</span>
+            </label>
           </div>
         </section>
         <section class="card">
@@ -1857,6 +1866,46 @@
     </section>
   </main>
   </div>
+
+  <!-- Global Mini Media Player Bar (auto-hides when idle or already on Live Queue) -->
+  <aside id="miniMediaBar" class="mini-player" aria-label="Live media player" hidden>
+    <div class="mini-player-progress"><div id="mpProgressFill" class="mini-player-progress-fill"></div></div>
+    <button id="mpInfoBtn" type="button" class="mini-player-info" aria-label="Open Live Queue">
+      <div id="mpThumb" class="mini-player-thumb" aria-hidden="true"></div>
+      <div class="mini-player-meta">
+        <div class="mini-player-title-row">
+          <span id="mpBadge" class="al-badge is-light"></span>
+          <strong id="mpTitle">Idle</strong>
+        </div>
+        <div class="mini-player-sub-row">
+          <span id="mpSub" class="mini-player-sub"></span>
+          <span id="mpTime" class="mini-player-time">0:00 / 0:00</span>
+        </div>
+      </div>
+    </button>
+    <div class="mini-player-controls">
+      <button id="mpRestartBtn" type="button" class="mp-icon-btn" title="Restart current media" aria-label="Restart current media">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2.5 5.7"/><path d="M2.5 2.5v3.2h3.2"/></svg>
+      </button>
+      <button id="mpPauseBtn" type="button" class="mp-icon-btn is-primary" title="Pause or Resume" aria-label="Pause media">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="1"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="1"/></svg>
+      </button>
+      <button id="mpStopBtn" type="button" class="mp-icon-btn is-danger" title="Stop and pause queue" aria-label="Stop media and pause queue">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/></svg>
+      </button>
+      <button id="mpSkipBtn" type="button" class="mp-icon-btn" title="Skip to next" aria-label="Skip current media">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3.2v9.6L10.5 8z"/><rect x="11.5" y="3.2" width="2" height="9.6" rx="0.8"/></svg>
+      </button>
+    </div>
+    <div class="mini-player-right">
+      <button id="mpMuteBtn" type="button" class="mp-icon-btn" title="Mute or Unmute" aria-label="Mute mediashare">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z"/><path d="M11.8 5.2a4 4 0 0 1 0 5.6"/><path d="M13.6 3.5a6.5 6.5 0 0 1 0 9"/></svg>
+      </button>
+      <input id="mpVolSlider" class="mp-vol-slider" type="range" min="0" max="100" step="1" value="75" aria-label="Global live mediashare volume">
+      <span id="mpVolVal" class="mini-player-vol">75%</span>
+      <span id="mpQueuePill" class="pill">0</span>
+    </div>
+  </aside>
 </div>
 
 <!-- ═══════════════ APPLE MODAL DIALOGS ═══════════════ -->

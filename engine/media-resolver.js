@@ -280,11 +280,19 @@ export function createMediaResolver({ dataDir, ytdlp = null, logger = () => {} }
       if (!/^[A-Za-z0-9_-]{11}$/.test(detected.canonicalId)) throw new Error('youtube_invalid_id');
       out.kind = 'youtube';
       out.youtubeId = detected.canonicalId;
+      out.posterUrl = `https://i.ytimg.com/vi/${out.youtubeId}/hqdefault.jpg`;
       if (process.env.STREAM_TIMER_YT_OEMBED !== '0') {
         try {
           const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${out.youtubeId}`)}&format=json`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(4_000) });
           if (res.status === 401 || res.status === 403 || res.status === 404) throw new Error('youtube_unavailable');
-          if (res.ok) { const j = await res.json(); out.caption = String(j.title || '').slice(0, 200); out.authorHandle = String(j.author_name || '').slice(0, 80); }
+          if (res.ok) {
+            const j = await res.json();
+            out.caption = String(j.title || '').slice(0, 200);
+            out.authorHandle = String(j.author_name || '').slice(0, 80);
+            if (typeof j.thumbnail_url === 'string' && /^https:\/\//i.test(j.thumbnail_url)) {
+              out.posterUrl = String(j.thumbnail_url).slice(0, 400);
+            }
+          }
         } catch (err) {
           if (String(err.message) === 'youtube_unavailable') throw err; // offline / slow oEmbed must not block playback
         }

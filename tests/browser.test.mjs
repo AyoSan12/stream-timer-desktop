@@ -525,7 +525,7 @@ cases.push({
     await page.selectOption('#setPayoutCurSelect', '');
     await page.waitForTimeout(300);
     await page.locator('#nav-finance').click();
-    await page.waitForTimeout(200);
+    await page.locator('#finPayoutToggle').waitFor({ state: 'hidden', timeout: 4000 });
     assert(await page.locator('#finPayoutToggle').isHidden(), 'Finance toggle hides cleanly when Payout Currency is Off');
 
     await ctx.close();
@@ -939,6 +939,38 @@ cases.push({
     await obs.screenshot({ path: path.join(evDir, '33-obs-alerts-x-slideshow-transparent.png'), omitBackground: true });
     await page.waitForFunction(() => document.getElementById('alNowState').textContent === 'Playing', null, { timeout: 3000 });
     await page.screenshot({ path: path.join(evDir, '30b-alerts-now-playing-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(280);
+    await page.screenshot({ path: path.join(evDir, '30c-alerts-now-playing-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(280);
+    assert(await page.locator('#miniMediaBar').isHidden(), 'Mini player stays hidden while already on Live Queue');
+
+    // 5b. Global Mini Media Player Bar across other views (Home Dark & Light) + true Pause/Vol/Restart
+    await page.locator('#nav-home').click();
+    await page.waitForSelector('#miniMediaBar:not([hidden])', { timeout: 4000 });
+    await page.waitForTimeout(300);
+    assert((await page.locator('#mpTitle').textContent()).includes('PhotoFan'), 'Mini player displays active donor');
+    await page.screenshot({ path: path.join(evDir, '37-mini-player-home-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(280);
+    await page.screenshot({ path: path.join(evDir, '37b-mini-player-home-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(150);
+    a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `Home with Mini Player unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    await page.locator('#mpPauseBtn').click();
+    await obs.waitForFunction(() => window.__alertsPlayer && window.__alertsPlayer.paused === true, null, { timeout: 4000 });
+    await page.waitForFunction(() => document.getElementById('mpPauseBtn')?.getAttribute('aria-label') === 'Resume media', null, { timeout: 4000 });
+    eq(await page.locator('#mpPauseBtn').getAttribute('aria-label'), 'Resume media', 'Mini player toggles to Resume aria-label');
+    await page.locator('#mpPauseBtn').click();
+    await obs.waitForFunction(() => window.__alertsPlayer && window.__alertsPlayer.paused === false, null, { timeout: 4000 });
+    await page.locator('#mpVolSlider').fill('35');
+    await page.locator('#mpVolSlider').dispatchEvent('input');
+    await page.waitForFunction(() => document.getElementById('mpVolVal')?.textContent === '35%', null, { timeout: 4000 });
+    await page.locator('#mpRestartBtn').click();
+    await obs.waitForFunction(() => window.__alertsPlayer && String(window.__alertsPlayer.playKey || '').endsWith(':1'), null, { timeout: 4000 });
 
     // 6. OBS Studio 5th tab
     await page.locator('#nav-overlay').click();

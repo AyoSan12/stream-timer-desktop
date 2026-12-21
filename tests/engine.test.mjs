@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
+import { createProfileStore } from '../engine/profiles.js';
+import { createAlertsQueue } from '../engine/alerts-queue.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-timer-desktop-test-'));
@@ -1020,6 +1022,88 @@ cases.push({
     eq(qLegacy.current.media.youtubeId, 'Yj50MLy0CWI', 'exact Tako mediaId replayed');
     eq(qLegacy.current.message, 'Pagi pak', 'legacy message kept');
     await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'skip' } });
+
+    // 11b. True Media Player transport: pause/resume freeze, restart playSeq, volume, stop panic-pause, duration sync & boot recovery
+    await req(eng.base, '/api/alerts/config', { method: 'PUT', body: { mediashare: { sources: { youtube: { minAmount: 1000, pricePerSecond: 10, maxDurationSec: 600 } } } } });
+    const takoYt = {
+      id: 'tako-yt-ctrl-1',
+      type: 'mediashare',
+      amount: 50000,
+      currency: null,
+      gifterName: 'YtCtrl',
+      message: 'Pagi',
+      mediaType: 'youtube',
+      mediaId: 'Yj50MLy0CWI',
+      mediaStartTime: 0,
+      gifUrl: null,
+      _isNSFW: false,
+    };
+    const takoNext = {
+      id: 'tako-yt-ctrl-2',
+      type: 'alert',
+      amount: 10000,
+      currency: null,
+      gifterName: 'NextDonor',
+      message: 'Queued behind',
+      mediaType: null,
+      mediaId: null,
+      gifUrl: null,
+      _isNSFW: false,
+    };
+    eq((await req(eng.base, `/api/ingest/tako/${integ.data.webhookSecret}`, { method: 'POST', body: takoYt })).status, 200, 'takoYt ingested');
+    const qPlay = await waitFor((x) => x.current && x.current.gifterName === 'YtCtrl', 'YtCtrl playing');
+    const ytItemId = qPlay.current.itemId;
+    eq(qPlay.current.durationMs, 600000, 'initial max YouTube duration 600s before player reports actual');
+
+    // Player reports actual 120s YouTube duration -> server shortens durationMs to 120000
+    const durRes = await req(eng.base, `/api/alerts/duration?${qScoped}`, { method: 'POST', body: { itemId: ytItemId, actualDurationSec: 120 } });
+    eq(durRes.status, 200, 'duration report accepted');
+    eq(durRes.data.durationMs, 120000, 'YouTube duration synced to actual 120s');
+
+    // Pause freezes remainingMs; Restart increments playSeq and unpauses; Volume updates & unmutes
+    const pRes = await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'pause' } });
+    eq(pRes.data.snapshot.paused, true, 'pause sets paused=true');
+    const remAtPause = pRes.data.snapshot.current.remainingMs;
+    await new Promise((r) => setTimeout(r, 150));
+    const qPaused = (await req(eng.base, `/api/alerts/queue?${qScoped}`)).data;
+    assert(Math.abs(qPaused.current.remainingMs - remAtPause) <= 50, 'remainingMs stays frozen while paused');
+
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'mute' } });
+    const volRes = await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'volume', volume: 42 } });
+    eq(volRes.data.snapshot.volume, 42, 'volume updated to 42');
+    eq(volRes.data.snapshot.muted, false, 'setting volume > 0 unmutes');
+    eq(volRes.data.snapshot.current.media.volume, 42, 'current.media.volume updated live');
+
+    const rstRes = await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'restart' } });
+    eq(rstRes.data.snapshot.paused, false, 'restart resumes playback');
+    eq(rstRes.data.snapshot.current.playSeq, 1, 'restart increments playSeq');
+
+    // Queue a second item, then Panic Stop -> stops current AND keeps queue paused so NextDonor waits
+    await req(eng.base, `/api/ingest/tako/${integ.data.webhookSecret}`, { method: 'POST', body: takoNext });
+    await waitFor((x) => x.pendingCount >= 1, 'NextDonor queued');
+    const stopRes = await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'stop' } });
+    eq(stopRes.data.snapshot.paused, true, 'stop keeps queue paused');
+    eq(stopRes.data.snapshot.current, null, 'stop clears current immediately');
+    assert(stopRes.data.snapshot.pendingCount >= 1, 'stop does not auto-advance to queued item');
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'clear' } });
+    await req(eng.base, `/api/alerts/control?${qScoped}`, { method: 'POST', body: { action: 'resume' } });
+
+    // Startup boot recovery: an interrupted 'playing' row must become skipped ('interrupted'), never zombie-replayed
+    const bootDir = fs.mkdtempSync(path.join(tmpDir, 'boot-rec-'));
+    const bootStore = createProfileStore(bootDir);
+    const bootProf = bootStore.createProfile({ name: 'BootCheck', baseCurrency: 'USD' });
+    const bootDb = bootStore.openProfileDb(bootProf.id);
+    bootDb.prepare(
+      `INSERT INTO alert_queue (item_id, event_id, provider, gifter_name, gross_amount, currency, message, cleaned_message, media_json, duration_ms, status, created_at_ms)
+       VALUES ('aq-zombie', 'evt-zombie', 'tako', 'Zombie', 50000, 'USD', 'hi', 'hi', '{}', 10000, 'playing', ?)`,
+    ).run(Date.now());
+    const bootQ = createAlertsQueue({ store: bootStore, broadcastEvent: () => {}, resolver: { resolve: async () => ({}) }, ytdlp: { getStatus: () => ({ status: 'not_installed', ready: false }) } });
+    bootQ.boot(bootProf.id);
+    const zRow = bootDb.prepare(`SELECT status, error_reason FROM alert_queue WHERE item_id = 'aq-zombie'`).get();
+    eq(zRow.status, 'skipped', 'startup recovery marks interrupted playing row as skipped');
+    eq(zRow.error_reason, 'interrupted', 'startup recovery records interrupted reason');
+    bootQ.shutdownAll();
+    bootStore.closeAll();
 
     // 12. Clear payload inspector
     eq((await req(eng.base, '/api/integrations/payload-logs', { method: 'DELETE' })).status, 200, 'clear logs');
