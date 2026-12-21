@@ -14,7 +14,6 @@ const SKIP_HEADERS = new Set([
   'content-length',
   'accept-encoding',
   'cookie',
-  'authorization',
   'x-real-ip',
 ]);
 
@@ -261,6 +260,24 @@ export class RelayChannelDO extends DurableObject {
   }
 }
 
+function matchIngestRoute(pathname) {
+  const m1 = /^\/api\/ingest\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
+  if (m1) {
+    return {
+      provider: decodeURIComponent(m1[1]).toLowerCase(),
+      channelId: decodeURIComponent(m1[2]).toLowerCase(),
+    };
+  }
+  const m2 = /^\/in\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
+  if (m2) {
+    return {
+      channelId: decodeURIComponent(m2[1]).toLowerCase(),
+      provider: decodeURIComponent(m2[2]).toLowerCase(),
+    };
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -270,22 +287,22 @@ export default {
       return Response.json({ ok: true, service: 'stream-timer-relay', version: '1.0.0' });
     }
 
-    if (request.method === 'POST') {
-      let provider = '';
-      let channelId = '';
-      const m1 = /^\/api\/ingest\/([^/]+)\/([^/]+)\/?$/.exec(p);
-      const m2 = /^\/in\/([^/]+)\/([^/]+)\/?$/.exec(p);
-      if (m1) {
-        provider = decodeURIComponent(m1[1]).toLowerCase();
-        channelId = decodeURIComponent(m1[2]).toLowerCase();
-      } else if (m2) {
-        channelId = decodeURIComponent(m2[1]).toLowerCase();
-        provider = decodeURIComponent(m2[2]).toLowerCase();
+    const ingest = matchIngestRoute(p);
+    if (ingest) {
+      const { provider, channelId } = ingest;
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204 });
       }
-      if (provider && channelId) {
-        if (!PROVIDER_RE.test(provider) || !CHANNEL_RE.test(channelId)) {
-          return Response.json({ error: 'invalid_route_params' }, { status: 400 });
+      if (!PROVIDER_RE.test(provider) || !CHANNEL_RE.test(channelId)) {
+        return Response.json({ error: 'invalid_route_params' }, { status: 400 });
+      }
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        if (request.method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'content-type': 'application/json' } });
         }
+        return Response.json({ ok: true, provider, ready: true }, { status: 200 });
+      }
+      if (request.method === 'POST') {
         let bodyBytes;
         try {
           bodyBytes = await readBoundedBytes(request, MAX_BODY_BYTES);

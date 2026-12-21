@@ -39,7 +39,7 @@ import {
   createStreamElementsClient, createTrakteerClient,
   createTipeeeStreamClient, createDonationAlertsClient, createChzzkClient, parseWebhookRequest,
 } from './sockets/global-sockets.js';
-import { createTunnelManager, deriveRelayCredentials } from './tunnel.js';
+import { createTunnelManager, deriveRelayCredentials, isEphemeralQuickTunnelUrl } from './tunnel.js';
 import { createUpdateManager, APP_VERSION } from './updater.js';
 import { addClient, removeClient, broadcast, broadcastEvent, clientStats } from './sse.js';
 import { nowMs } from './clock.js';
@@ -339,7 +339,12 @@ const tunnelManager = createTunnelManager({
 });
 
 function syncTunnelForActiveProfile() {
-  const meta = store.getAppMeta();
+  let meta = store.getAppMeta();
+  if (meta.customTunnelUrl && isEphemeralQuickTunnelUrl(meta.customTunnelUrl)) {
+    const nextMode = meta.tunnelMode === 'off' ? 'off' : 'relay';
+    meta = store.updateAppSettings({ customTunnelUrl: '', tunnelMode: nextMode });
+    log('tunnel_migrated_ephemeral_custom', { to: nextMode });
+  }
   if (meta.tunnelMode === 'off') {
     tunnelManager.stop();
     return;
@@ -1033,6 +1038,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/tunnel/custom') {
       const body = JSON.parse(await readBody(req) || '{}');
       const status = tunnelManager.setCustomUrl(body.url || '');
+      if (status.rejected || status.status === 'error') {
+        return sendJson(res, 400, { error: status.lastError || 'invalid_custom_url', ...status });
+      }
       if (status.mode === 'custom' || status.mode === 'off') {
         store.updateAppSettings({
           tunnelMode: status.mode === 'custom' ? 'custom' : 'off',

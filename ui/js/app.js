@@ -2332,9 +2332,13 @@ async function loadIntegrations() {
   const isRelay = tunnel.mode === 'relay';
   $('tunnelBadge').textContent = isRelay
     ? (tunnel.status === 'active' ? 'Permanent HTTPS ✓' : (tunnel.status === 'error' ? 'Error' : 'Connecting…'))
-    : (tunnel.status === 'active' ? 'Active HTTPS' : tunnel.status);
+    : (tunnel.mode === 'cloudflared'
+        ? (tunnel.status === 'active' ? 'Quick Tunnel (Temp)' : tunnel.status)
+        : (tunnel.mode === 'custom'
+            ? (tunnel.status === 'active' ? 'Custom HTTPS' : tunnel.status)
+            : tunnel.status));
   $('tunnelBadge').className = `pill ${tunnel.status === 'active' ? 'pill-ok' : (tunnel.status === 'error' ? 'pill-danger' : (isRelay ? 'pill-warn' : ''))}`;
-  $('tunnelUrlInput').value = tunnel.customUrl || (!isRelay ? (tunnel.publicUrl || '') : '');
+  $('tunnelUrlInput').value = tunnel.customUrl || '';
   if ($('tunnelRelayBtn')) {
     $('tunnelRelayBtn').textContent = isRelay ? 'Reconnect Permanent Relay' : 'Enable Permanent Relay (Free)';
   }
@@ -3396,7 +3400,11 @@ function bindAllEvents() {
     showToast(r.data?.publicUrl ? `Tunnel live: ${r.data.publicUrl}` : (r.data?.lastError || 'Tunnel error'));
   });
   $('tunnelCustomBtn').addEventListener('click', async () => {
-    await api('/api/tunnel/custom', { method: 'POST', body: { url: $('tunnelUrlInput').value } });
+    const r = await api('/api/tunnel/custom', { method: 'POST', body: { url: $('tunnelUrlInput').value } });
+    if (!r.ok || r.data?.rejected || r.data?.status === 'error') {
+      showToast(r.data?.lastError || r.data?.error || 'Invalid custom URL');
+      return;
+    }
     await loadIntegrations();
     showToast('Updated public webhook URL');
   });

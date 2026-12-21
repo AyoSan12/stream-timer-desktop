@@ -1230,6 +1230,17 @@ cases.push({
       }
       const hist2 = (await req(eng1.base, '/api/donations')).data;
       eq(hist2.donations.length, 1, 'redelivered webhook deduplicated cleanly');
+
+      // Ephemeral trycloudflare.com URLs cannot be saved as Custom Domain (keeps relay active!)
+      const badCustom = await req(eng1.base, '/api/tunnel/custom', {
+        method: 'POST',
+        body: { url: 'https://dead-example.trycloudflare.com' },
+      });
+      eq(badCustom.status, 400, 'ephemeral trycloudflare.com custom URL rejected');
+      eq(badCustom.data.rejected, true, 'rejection flag returned');
+      const tAfterReject = (await req(eng1.base, '/api/tunnel')).data;
+      eq(tAfterReject.mode, 'relay', 'relay mode stays active after rejected custom URL');
+      eq(tAfterReject.status, 'active', 'relay status stays active after rejected custom URL');
       eng1.child.kill();
 
       // Restart engine on same dataDir -> channelId & publicUrl stay identical!
@@ -1240,6 +1251,28 @@ cases.push({
         eq(t2.publicUrl, t1.publicUrl, 'publicUrl stays 100% identical after restart');
       } finally {
         eng2.child.kill();
+      }
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Legacy upgrade migration: stale customTunnelUrl (*.trycloudflare.com) with unset tunnelMode auto-heals to Permanent Relay
+      const regPath = path.join(relayDir, 'registry.json');
+      const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+      reg.customTunnelUrl = 'https://reply-finite-sandra-dimensions.trycloudflare.com';
+      delete reg.tunnelMode;
+      fs.writeFileSync(regPath, JSON.stringify(reg, null, 2));
+
+      const eng3 = await startEngine({ STREAM_TIMER_DISABLE_RELAY: '0', STREAM_TIMER_RELAY_URL: relayBase }, relayDir);
+      try {
+        const t3 = await waitActive(eng3.base);
+        eq(t3.mode, 'relay', 'stale trycloudflare.com custom URL auto-healed to relay');
+        eq(t3.permanent, true, 'auto-healed relay marked permanent');
+        eq(t3.status, 'active', 'auto-healed relay connected');
+        eq(t3.channelId, t1.channelId, 'auto-healed relay keeps same deterministic channelId');
+        const healedReg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+        eq(healedReg.customTunnelUrl, '', 'stale customTunnelUrl cleared in registry.json');
+        eq(healedReg.tunnelMode, 'relay', 'tunnelMode persisted as relay in registry.json');
+      } finally {
+        eng3.child.kill();
       }
     } finally {
       try { eng1.child.kill(); } catch { /* already exited */ }

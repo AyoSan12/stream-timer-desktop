@@ -19,6 +19,17 @@ const TRYCLOUDFLARE_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 const CLOUDFLARED_WIN_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe';
 export const DEFAULT_RELAY_URL = (process.env.STREAM_TIMER_RELAY_URL || 'https://stream-timer-relay.streamtimer-relay.workers.dev').replace(/\/+$/, '');
 
+export function isEphemeralQuickTunnelUrl(url) {
+  const clean = typeof url === 'string' ? url.trim() : '';
+  if (!clean) return false;
+  try {
+    const host = new URL(clean).hostname.toLowerCase();
+    return host === 'trycloudflare.com' || host.endsWith('.trycloudflare.com');
+  } catch {
+    return false;
+  }
+}
+
 export function deriveRelayCredentials(webhookSecret) {
   const sec = String(webhookSecret || '');
   return {
@@ -322,11 +333,18 @@ export function createTunnelManager({ dataDir, getLocalPort, onRelayWebhook = nu
   }
 
   function setCustomUrl(url) {
+    const clean = typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
+    if (clean && isEphemeralQuickTunnelUrl(clean)) {
+      return {
+        ...getStatus(),
+        rejected: true,
+        lastError: 'Temporary trycloudflare.com URLs expire on restart. Use Permanent Relay (Free) or your own domain.',
+      };
+    }
     stopProcess();
     stopRelay();
     state.permanent = false;
     state.channelId = '';
-    const clean = typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
     if (!clean) {
       customUrl = '';
       state.mode = 'off';
