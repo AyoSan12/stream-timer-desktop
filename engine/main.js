@@ -1545,7 +1545,7 @@ const server = http.createServer(async (req, res) => {
         });
       } else if (provId === 'saweria') {
         rawPayload = JSON.stringify({
-          version: '2022.01', id: txId, type: 'donation', amount_raw: amount, cut: Math.round(amount * 0.05), donator_name: donor, message: msg,
+          version: '2022.01', id: txId, type: 'donation', amount_raw: amount, cut: Math.round(amount * 0.05), donator_name: donor, donator_email: 'tester@example.com', message: msg,
         });
       } else if (provId === 'tiltify') {
         rawPayload = JSON.stringify({
@@ -1577,6 +1577,10 @@ const server = http.createServer(async (req, res) => {
         testHeaders['chzzk-event-signature'] = hmacHex;
         testHeaders['x-webhook-token'] = platformSecret;
         testHeaders['x-sociabuzz-token'] = platformSecret;
+        if (provId === 'saweria') {
+          const sawMsg = `2022.01${txId}${amount}${donor}tester@example.com`;
+          testHeaders['saweria-callback-signature'] = crypto.createHmac('sha256', platformSecret).update(sawMsg).digest('hex');
+        }
       }
 
       const rules = readDonationRules(ctx.db, ctx.profile.baseCurrency, ctx.fx.ratesPerUsd);

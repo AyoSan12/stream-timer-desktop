@@ -180,6 +180,57 @@ export function createStreamElementsClient({ onTip, logger = () => {} } = {}) {
 
 // -------------------------------------------- 2. Trakteer Live WebSocket ----
 
+export function parseTrakteerAmount(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+    const digits = s.replace(/,\d{1,2}$/, '').replace(/[^\d]/g, '');
+    return digits ? Number(digits) : NaN;
+  }
+  return NaN;
+}
+
+export function resolveTrakteerChannels(rawChannelId, rawTestChannelId = '') {
+  const raw = String(rawChannelId || '').trim();
+  const customTest = String(rawTestChannelId || '').trim();
+  if (!raw) return { liveChannel: '', testChannel: '' };
+  if (raw.startsWith('creator-stream.')) {
+    return {
+      liveChannel: raw,
+      testChannel: customTest || raw.replace(/^creator-stream\./, 'creator-stream-test.'),
+    };
+  }
+  if (raw.startsWith('creator-stream-test.')) {
+    return {
+      liveChannel: raw.replace(/^creator-stream-test\./, 'creator-stream.'),
+      testChannel: customTest || raw,
+    };
+  }
+  let decoded = '';
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw) && raw.length >= 8) {
+    try {
+      const cand = Buffer.from(raw, 'base64').toString('utf8').trim();
+      if (cand && /^[\x21-\x7e]+$/.test(cand)) {
+        const reEnc = Buffer.from(cand, 'utf8').toString('base64').replace(/=+$/, '');
+        if (reEnc === raw.replace(/=+$/, '')) decoded = cand;
+      }
+    } catch { /* fallback to raw */ }
+  }
+  const suffix = decoded || raw;
+  if (suffix.startsWith('creator-stream.')) {
+    return {
+      liveChannel: suffix,
+      testChannel: customTest || suffix.replace(/^creator-stream\./, 'creator-stream-test.'),
+    };
+  }
+  return {
+    liveChannel: `creator-stream.${suffix}`,
+    testChannel: customTest || `creator-stream-test.${suffix}`,
+  };
+}
+
 export function createTrakteerClient({ onTip, logger = () => {} } = {}) {
   let ws = null;
   let pingTimer = null;
@@ -216,13 +267,10 @@ export function createTrakteerClient({ onTip, logger = () => {} } = {}) {
         try {
           const pkt = JSON.parse(String(ev.data || '{}'));
           if (pkt.event === 'pusher:connection_established') {
-            sock.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: cfg.channelId } }));
-            // Also subscribe to companion test channel if provided or derivable
-            const testCh = cfg.testChannelId || (cfg.channelId.startsWith('creator-stream.')
-              ? cfg.channelId.replace(/^creator-stream\./, 'creator-stream-test.')
-              : '');
-            if (testCh && testCh !== cfg.channelId) {
-              sock.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: testCh } }));
+            const { liveChannel, testChannel } = resolveTrakteerChannels(cfg.channelId, cfg.testChannelId);
+            if (liveChannel) sock.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: liveChannel } }));
+            if (testChannel && testChannel !== liveChannel) {
+              sock.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: testChannel } }));
             }
             attempt = 0;
             state.status = 'connected';
@@ -237,21 +285,25 @@ export function createTrakteerClient({ onTip, logger = () => {} } = {}) {
             if (typeof pingTimer.unref === 'function') pingTimer.unref();
           } else if (
             typeof pkt.event === 'string' &&
-            (pkt.event.includes('BroadcastNotificationCreated') || pkt.event.includes('new-tip-success')) &&
+            (pkt.event.includes('BroadcastNotificationCreated') || pkt.event.includes('new-tip-success') || pkt.event.includes('new-tip-simulation')) &&
             pkt.data
           ) {
-            const d = typeof pkt.data === 'string' ? JSON.parse(pkt.data) : pkt.data;
-            const amount = Number(d.price ?? d.amount ?? 0);
+            const outer = typeof pkt.data === 'string' ? JSON.parse(pkt.data) : pkt.data;
+            if (outer && typeof outer.type === 'string' && !['new-tip-success', 'new-tip-success-approved', 'new-tip-simulation'].includes(outer.type)) {
+              return;
+            }
+            const d = (outer && typeof outer.data === 'object' && outer.data !== null) ? outer.data : outer;
+            const amount = parseTrakteerAmount(d?.price ?? d?.amount ?? outer?.price ?? outer?.amount);
             if (Number.isFinite(amount) && amount > 0 && typeof onTip === 'function') {
               state.eventsReceived += 1;
               Promise.resolve(onTip({
                 provider: 'trakteer',
-                raw: d,
-                eventId: makeEventId('trk-ws', d.id || d.transaction_id, d),
-                gifterName: cleanText(d.supporter_name || d.name, 120, 'Anonymous'),
+                raw: outer,
+                eventId: makeEventId('trk-ws', outer?.id || d?.id || d?.transaction_id || (outer?.type === 'new-tip-simulation' ? `sim-${Date.now()}` : null), d),
+                gifterName: cleanText(d?.supporter_name || d?.name || outer?.supporter_name, 120, 'Anonymous'),
                 amount,
                 currency: 'IDR',
-                message: cleanText(d.supporter_message || d.message, 500, ''),
+                message: cleanText(d?.supporter_message || d?.message || outer?.supporter_message, 500, ''),
               })).catch(() => {});
             }
           }
@@ -708,7 +760,23 @@ export function parseWebhookRequest({
     } else if (providerId === 'chzzk') {
       const sig = h('chzzk-event-signature');
       verified = safeEqual(sig, hmacRawHex) || safeEqual(sig, hmacRawB64) || safeEqual(sig, hmacCanonHex);
-    } else if (providerId === 'saweria' || providerId === 'livepix' || providerId === 'ecpay') {
+    } else if (providerId === 'saweria') {
+      // Official Saweria doc: Saweria-Callback-Signature = HMAC-SHA256(stream_key, version + id + amount_raw + donator_name + donator_email)
+      const saweriaSig = h('saweria-callback-signature').toLowerCase();
+      const saweriaMsg = [
+        parsed.version ?? '',
+        parsed.id ?? '',
+        parsed.amount_raw ?? '',
+        parsed.donator_name ?? '',
+        parsed.donator_email ?? '',
+      ].map((v) => String(v)).join('');
+      const saweriaHmac = crypto.createHmac('sha256', activeSecret).update(saweriaMsg).digest('hex');
+      const altSig = h('x-saweria-signature') || h('x-webhook-token') || h('x-webhook-secret');
+      verified = safeEqual(saweriaSig, saweriaHmac)
+        || safeEqual(altSig, hmacRawHex)
+        || safeEqual(altSig, hmacCanonHex)
+        || safeEqual(altSig, activeSecret);
+    } else if (providerId === 'livepix' || providerId === 'ecpay') {
       // These platforms normally don't send HMAC headers; accept matching URL token OR custom signature/token header
       const sig = h(`x-${providerId}-signature`) || h('x-webhook-token') || h('x-webhook-secret');
       verified = urlTokenValid || safeEqual(sig, hmacRawHex) || safeEqual(sig, hmacCanonHex) || safeEqual(sig, activeSecret);
@@ -805,11 +873,12 @@ export function parseWebhookRequest({
     message = cleanText(d.message, 500, '');
     rawId = d.id || d.proof || parsed.eventId;
   } else if (providerId === 'trakteer') {
-    rawAmount = Number(parsed.price ?? parsed.amount);
-    currency = cleanText(parsed.currency, 8, 'IDR').toUpperCase();
-    gifterName = cleanText(parsed.supporter_name || parsed.gifterName, 120, 'Trakteer Supporter');
-    message = cleanText(parsed.supporter_message || parsed.message, 500, '');
-    rawId = parsed.transaction_id || parsed.id;
+    const d = (parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+    rawAmount = parseTrakteerAmount(d.price ?? d.amount ?? parsed.price ?? parsed.amount);
+    currency = cleanText(d.currency || parsed.currency, 8, 'IDR').toUpperCase();
+    gifterName = cleanText(d.supporter_name || d.gifterName || parsed.supporter_name || parsed.gifterName, 120, 'Trakteer Supporter');
+    message = cleanText(d.supporter_message || d.message || parsed.supporter_message || parsed.message, 500, '');
+    rawId = d.transaction_id || d.id || parsed.transaction_id || parsed.id;
   } else {
     // Doneru / custom relay
     const d = (parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;

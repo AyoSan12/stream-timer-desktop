@@ -137,8 +137,13 @@ function detectStructured(container) {
     const video = media.video;
     const id = video.id;
     if (typeof id === 'string' && id.length > 0) {
-      if (video.type === 'tiktok' && /^\d{5,25}$/.test(id)) {
-        return { sourceType: 'tiktok', rawUrl: `https://www.tiktok.com/@/video/${id}`, canonicalId: String(id), startSec: 0, fromStructured: true };
+      if (video.type === 'tiktok') {
+        if (/^\d{5,25}$/.test(id)) {
+          return { sourceType: 'tiktok', rawUrl: `https://www.tiktok.com/@/video/${id}`, canonicalId: String(id), startSec: 0, fromStructured: true };
+        }
+        if (/^[A-Za-z0-9_-]{6,20}$/.test(id)) {
+          return { sourceType: 'tiktok', rawUrl: `https://vt.tiktok.com/${id}/`, canonicalId: 'short:' + id, startSec: 0, fromStructured: true };
+        }
       }
       if (video.type === '' || video.type === 'youtube' || video.type === undefined || video.type === null) {
         if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
@@ -156,6 +161,10 @@ function detectStructured(container) {
       gifUrl = gifVal.url;
     }
     if (gifUrl) {
+      if (!/^https?:\/\//i.test(gifUrl) && /^[A-Za-z0-9]{8,32}$/.test(gifUrl)) {
+        const giphy = `https://media.giphy.com/media/${gifUrl}/giphy.gif`;
+        return { sourceType: 'image', rawUrl: giphy, canonicalId: giphy, startSec: 0, fromStructured: true };
+      }
       const hit = detectMediaUrl(gifUrl);
       if (hit) {
         return { sourceType: hit.sourceType, rawUrl: hit.rawUrl, canonicalId: hit.canonicalId, startSec: hit.startSec, fromStructured: true };

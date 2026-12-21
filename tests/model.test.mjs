@@ -13,7 +13,7 @@ import {
   exportFinanceHtmlReport, exportFinanceXlsx,
 } from '../engine/finance.js';
 import { normalizeStreamlabsEvent } from '../engine/sockets/streamlabs.js';
-import { parseWebhookRequest } from '../engine/sockets/global-sockets.js';
+import { parseWebhookRequest, parseTrakteerAmount, resolveTrakteerChannels } from '../engine/sockets/global-sockets.js';
 import { DONATION_PLATFORMS } from '../engine/platforms.js';
 import {
   buildDefaultGoal,
@@ -558,6 +558,102 @@ cases.push({
     assert(isPrivateAddress('127.0.0.1') && isPrivateAddress('10.1.2.3') && isPrivateAddress('192.168.1.1') && isPrivateAddress('::1') && isPrivateAddress('169.254.169.254'), 'private ranges blocked');
     assert(!isPrivateAddress('104.244.42.1'), 'public address allowed');
     return { media: 'ok', pricing: 'ok', sanitizers: 'ok' };
+  },
+});
+
+cases.push({
+  id: 'M11-trakteer-ws-and-saweria-official-spec',
+  fn() {
+    // 1. Trakteer Base64 Channel ID decode + legacy creator-stream.<hash> preservation
+    const sampleHash = 'demo-channel-abc123';
+    const b64 = Buffer.from(sampleHash, 'utf8').toString('base64');
+    const ch1 = resolveTrakteerChannels(b64);
+    eq(ch1.liveChannel, `creator-stream.${sampleHash}`, 'Base64 Channel ID decoded to creator-stream.<hash>');
+    eq(ch1.testChannel, `creator-stream-test.${sampleHash}`, 'Base64 Channel ID derives companion test channel');
+
+    const ch2 = resolveTrakteerChannels(`creator-stream.${sampleHash}`);
+    eq(ch2.liveChannel, `creator-stream.${sampleHash}`, 'legacy creator-stream.<hash> preserved');
+    eq(ch2.testChannel, `creator-stream-test.${sampleHash}`, 'legacy test channel derived');
+
+    // 2. Trakteer Indonesian Rp price parser
+    eq(parseTrakteerAmount('Rp 5.000'), 5000, 'parses "Rp 5.000"');
+    eq(parseTrakteerAmount('Rp 1.500.000,00'), 1500000, 'parses "Rp 1.500.000,00"');
+    eq(parseTrakteerAmount(25000), 25000, 'passes numeric 25000');
+    assert(Number.isNaN(parseTrakteerAmount('')), 'empty string returns NaN');
+
+    // 3. Trakteer bare Giphy ID in media.gif
+    const trkGif = detectMediaFromPayload({
+      type: 'new-tip-success',
+      data: {
+        supporter_name: 'Seseorang',
+        price: 'Rp 5.000',
+        supporter_message: 'Selalu Berkarya!',
+        media: { gif: '3oEduQAsYcJKQH2XSi' },
+      },
+    }, 'Selalu Berkarya!');
+    eq(trkGif.detected?.sourceType, 'image', 'bare Giphy ID maps to image');
+    eq(trkGif.detected?.rawUrl, 'https://media.giphy.com/media/3oEduQAsYcJKQH2XSi/giphy.gif', 'Giphy ID expands to HTTPS gif URL');
+
+    // 4. Saweria keyless (urlTokenValid) vs optional Saweria-Callback-Signature HMAC
+    const idrRules = buildDefaultRulesForCurrency('IDR', BASELINE_RATES_PER_USD);
+    const sawBodyObj = {
+      version: '2022.01',
+      id: 'saw-doc-1',
+      amount_raw: 10000,
+      donator_name: 'Some Donor',
+      donator_email: 'donor@example.com',
+      message: 'Semangat!',
+    };
+    const sawRaw = JSON.stringify(sawBodyObj);
+    const sawKeyless = parseWebhookRequest({
+      providerId: 'saweria',
+      rawBody: sawRaw,
+      headers: { 'content-type': 'application/json' },
+      platformSecret: '',
+      urlTokenValid: true,
+      rulesConfig: idrRules,
+    });
+    eq(sawKeyless.ok, true, 'Saweria keyless webhook accepted with valid URL token');
+    eq(sawKeyless.event.grossAmount, 10000, 'Saweria keyless amount parsed');
+
+    const sawKey = 'saweria-stream-key-123';
+    const sawMsg = `${sawBodyObj.version}${sawBodyObj.id}${sawBodyObj.amount_raw}${sawBodyObj.donator_name}${sawBodyObj.donator_email}`;
+    const sawSig = crypto.createHmac('sha256', sawKey).update(sawMsg).digest('hex');
+    const sawSigned = parseWebhookRequest({
+      providerId: 'saweria',
+      rawBody: sawRaw,
+      headers: { 'content-type': 'application/json', 'saweria-callback-signature': sawSig },
+      platformSecret: sawKey,
+      urlTokenValid: true,
+      rulesConfig: idrRules,
+    });
+    eq(sawSigned.ok, true, 'Saweria official Saweria-Callback-Signature accepted');
+
+    const sawBad = parseWebhookRequest({
+      providerId: 'saweria',
+      rawBody: sawRaw,
+      headers: { 'content-type': 'application/json', 'saweria-callback-signature': 'deadbeef'.repeat(8) },
+      platformSecret: sawKey,
+      urlTokenValid: true,
+      rulesConfig: idrRules,
+    });
+    eq(sawBad.ok, false, 'Saweria tampered signature rejected');
+    eq(sawBad.status, 403, 'Saweria tampered signature returns 403');
+    eq(sawBad.error, 'invalid_signature', 'Saweria invalid_signature error');
+
+    // 5. Trakteer HTTP webhook with Indonesian Rp string
+    const trkHttp = parseWebhookRequest({
+      providerId: 'trakteer',
+      rawBody: JSON.stringify({ transaction_id: 'trk-http-1', supporter_name: 'Budi', price: 'Rp 15.000', supporter_message: 'Mantap' }),
+      headers: { 'content-type': 'application/json', 'x-webhook-token': 'trk-sec-1' },
+      platformSecret: 'trk-sec-1',
+      urlTokenValid: true,
+      rulesConfig: idrRules,
+    });
+    eq(trkHttp.ok, true, 'Trakteer HTTP Rp string parsed');
+    eq(trkHttp.event.grossAmount, 15000, 'Trakteer HTTP Rp 15.000 -> 15000');
+
+    return { trakteerSpec: 'ok', saweriaSpec: 'ok' };
   },
 });
 

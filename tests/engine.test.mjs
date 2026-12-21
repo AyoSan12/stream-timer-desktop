@@ -1282,6 +1282,151 @@ cases.push({
   },
 });
 
+cases.push({
+  id: 'E13-trakteer-live-ws-base64-and-saweria-signature',
+  async fn() {
+    const subscribedChannels = [];
+    let trkSock = null;
+    const encodeWsText = (str) => {
+      const data = Buffer.from(str, 'utf8');
+      const hdr = data.length < 126
+        ? Buffer.from([0x81, data.length])
+        : Buffer.from([0x81, 126, (data.length >> 8) & 0xff, data.length & 0xff]);
+      return Buffer.concat([hdr, data]);
+    };
+    const decodeWsFrames = (buf, onMsg) => {
+      let off = 0;
+      while (off + 2 <= buf.length) {
+        const len0 = buf[off + 1] & 0x7f;
+        const masked = (buf[off + 1] & 0x80) !== 0;
+        let p = off + 2;
+        let len = len0;
+        if (len0 === 126) { if (p + 2 > buf.length) break; len = buf.readUInt16BE(p); p += 2; }
+        const maskLen = masked ? 4 : 0;
+        if (p + maskLen + len > buf.length) break;
+        const mask = masked ? buf.subarray(p, p + 4) : null;
+        p += maskLen;
+        const payload = Buffer.from(buf.subarray(p, p + len));
+        if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+        if ((buf[off] & 0x0f) === 0x01) onMsg(payload.toString('utf8'));
+        off = p + len;
+      }
+      return buf.subarray(off);
+    };
+
+    const trkWsSrv = http.createServer((rq, rs) => { rs.writeHead(200); rs.end('ok'); });
+    trkWsSrv.on('upgrade', (rq, sock) => {
+      const key = rq.headers['sec-websocket-key'];
+      const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+      sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      sock.on('error', () => {});
+      trkSock = sock;
+      sock.write(encodeWsText(JSON.stringify({ event: 'pusher:connection_established', data: JSON.stringify({ socket_id: '1.1', activity_timeout: 30 }) })));
+      let acc = Buffer.alloc(0);
+      sock.on('data', (chunk) => {
+        acc = decodeWsFrames(Buffer.concat([acc, chunk]), (text) => {
+          try {
+            const pkt = JSON.parse(text);
+            if (pkt.event === 'pusher:subscribe' && pkt.data?.channel) {
+              subscribedChannels.push(pkt.data.channel);
+            }
+          } catch { /* ignore */ }
+        });
+      });
+    });
+    await new Promise((r) => trkWsSrv.listen(0, '127.0.0.1', r));
+    const trkWsUrl = `ws://127.0.0.1:${trkWsSrv.address().port}/app/test`;
+    const trkDir = fs.mkdtempSync(path.join(tmpDir, 'trk-e2e-'));
+
+    const engTrk = await startEngine({ STREAM_TIMER_DISABLE_RELAY: '1', TRAKTEER_WS_URL: trkWsUrl }, trkDir);
+    try {
+      const profRes = await req(engTrk.base, '/api/profiles', {
+        method: 'POST',
+        body: { name: 'TrakteerStreamer', baseCurrency: 'IDR', streamPlatforms: ['youtube'], donationPlatforms: ['trakteer', 'saweria'] },
+      });
+      eq(profRes.status, 200, 'Trakteer profile created');
+      const urlSecret = profRes.data.profile.webhookSecret;
+
+      const rawHash = 'e13-channel-hash-xyz';
+      const b64ChannelId = Buffer.from(rawHash, 'utf8').toString('base64');
+      await req(engTrk.base, '/api/integrations/trakteer', {
+        method: 'PUT',
+        body: { enabled: true, channelId: b64ChannelId },
+      });
+
+      for (let i = 0; i < 40 && subscribedChannels.length < 2; i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      assert(subscribedChannels.includes(`creator-stream.${rawHash}`), 'subscribed to decoded creator-stream.<hash>');
+      assert(subscribedChannels.includes(`creator-stream-test.${rawHash}`), 'subscribed to decoded creator-stream-test.<hash>');
+
+      // Push official trws-data.example.json payload with "Rp 5.000" and bare Giphy ID
+      trkSock.write(encodeWsText(JSON.stringify({
+        event: 'Illuminate\\Notifications\\Events\\BroadcastNotificationCreated',
+        channel: `creator-stream.${rawHash}`,
+        data: {
+          type: 'new-tip-success',
+          data: {
+            supporter_name: 'Seseorang',
+            unit: 'Cendol',
+            quantity: 2,
+            supporter_message: 'Selalu Berkarya!',
+            price: 'Rp 5.000',
+            media: { gif: '3oEduQAsYcJKQH2XSi' },
+          },
+        },
+      })));
+
+      let dons = [];
+      for (let i = 0; i < 30; i += 1) {
+        dons = (await req(engTrk.base, '/api/donations')).data.donations || [];
+        if (dons.length >= 1) break;
+        await new Promise((r) => setTimeout(r, 70));
+      }
+      eq(dons.length, 1, 'Trakteer WS tip recorded');
+      eq(dons[0].gifterName, 'Seseorang', 'Trakteer supporter_name preserved');
+      eq(dons[0].grossAmount, 5000, 'Trakteer "Rp 5.000" parsed to 5000 IDR');
+
+      // Saweria official Saweria-Callback-Signature verification
+      const sawStreamKey = 'saweria-key-e13';
+      await req(engTrk.base, '/api/integrations/saweria', {
+        method: 'PUT',
+        body: { enabled: true, webhookSecret: sawStreamKey },
+      });
+      const sawPayloadObj = {
+        version: '2022.01',
+        id: 'saw-e13-1',
+        amount_raw: 25000,
+        donator_name: 'SaweriaSupporter',
+        donator_email: 'sup@example.com',
+        message: 'Gas!',
+      };
+      const sawRaw = JSON.stringify(sawPayloadObj);
+      const sawMsg = `${sawPayloadObj.version}${sawPayloadObj.id}${sawPayloadObj.amount_raw}${sawPayloadObj.donator_name}${sawPayloadObj.donator_email}`;
+      const goodSig = crypto.createHmac('sha256', sawStreamKey).update(sawMsg).digest('hex');
+
+      const badSaw = await req(engTrk.base, `/api/ingest/saweria/${urlSecret}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'saweria-callback-signature': '0'.repeat(64) },
+        body: sawPayloadObj,
+      });
+      eq(badSaw.status, 403, 'Saweria rejects bad Saweria-Callback-Signature');
+
+      const okSaw = await req(engTrk.base, `/api/ingest/saweria/${urlSecret}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'saweria-callback-signature': goodSig },
+        body: sawPayloadObj,
+      });
+      eq(okSaw.status, 200, 'Saweria accepts valid official Saweria-Callback-Signature');
+      eq(okSaw.data.grossAmount, 25000, 'Saweria donation credited');
+    } finally {
+      try { engTrk.child.kill(); } catch { /* already exited */ }
+      trkWsSrv.close();
+    }
+    return { trakteerWsBase64: true, trakteerRpParsed: true, saweriaHmacVerified: true };
+  },
+});
+
 try {
   const results = await runCases(cases);
   console.log(JSON.stringify(summarize(results)));
