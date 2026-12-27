@@ -19,13 +19,35 @@ import { nowMs } from './clock.js';
 
 export const SUPPORTED_LANGUAGES = ['en', 'id', 'ja', 'ko', 'zh-CN', 'zh-TW', 'es', 'pt-BR'];
 
+export const DEFAULT_CLOCK_OVERLAY_CONFIG = {
+  format: '24h',
+  showSeconds: true,
+  showDate: true,
+  dateFormat: 'short',
+  showTimezone: true,
+  timezone: 'auto',
+  label: '',
+  bgMode: 'transparent',
+  bgColor: '#00ff00',
+  cardBg: '#1d1d1f',
+  textColor: '#ffffff',
+  accentColor: '#2997ff',
+  fontFamily: 'mono',
+  fontSize: 40,
+  scale: 100,
+  opacity: 92,
+  position: 'bottom-left',
+  compact: false,
+  showInTimerHud: false,
+};
+
 export const DEFAULT_OVERLAY_CONFIG = {
   timerName: 'Stream Timer',
   totalName: 'Total Added',
   showTimer: true,
   showTotal: true,
   showRush: true,
-  bgMode: 'dark',
+  bgMode: 'transparent',
   bgColor: '#00ff00',
   textColor: '#ffffff',
   accentColor: '#2997ff',
@@ -36,6 +58,7 @@ export const DEFAULT_OVERLAY_CONFIG = {
   popup: true,
   rushOn: false,
   rushLv: 1,
+  clock: { ...DEFAULT_CLOCK_OVERLAY_CONFIG },
 };
 
 const AVATAR_COLORS = ['#0071e3', '#1d1d1f', '#34c759', '#ff9500', '#af52de', '#ff2d55', '#0a84ff', '#5856d6'];

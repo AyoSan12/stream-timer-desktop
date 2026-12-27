@@ -31,9 +31,15 @@ export function setBaseCurrency(cur) {
     : 'USD';
 }
 
-export function t(key, fallback = '') {
+export function t(key, varsOrFallback = '') {
   const dict = LOCALES[activeLang] || LOCALES.en;
-  return dict[key] ?? LOCALES.en[key] ?? fallback ?? key;
+  const isVars = varsOrFallback && typeof varsOrFallback === 'object';
+  const fallback = isVars ? '' : varsOrFallback;
+  const raw = dict[key] ?? LOCALES.en[key] ?? fallback ?? key;
+  if (isVars && typeof raw === 'string') {
+    return raw.replace(/\{(\w+)\}/g, (_, k) => (k in varsOrFallback ? String(varsOrFallback[k]) : `{${k}}`));
+  }
+  return raw;
 }
 
 export function applyDomTranslations(root = document) {
@@ -44,6 +50,14 @@ export function applyDomTranslations(root = document) {
   root.querySelectorAll('[data-i18n-ph]').forEach((node) => {
     const val = t(node.dataset.i18nPh);
     if (val) node.placeholder = val;
+  });
+  root.querySelectorAll('[data-i18n-title]').forEach((node) => {
+    const val = t(node.dataset.i18nTitle);
+    if (val) node.title = val;
+  });
+  root.querySelectorAll('[data-i18n-aria]').forEach((node) => {
+    const val = t(node.dataset.i18nAria);
+    if (val) node.setAttribute('aria-label', val);
   });
 }
 

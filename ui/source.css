@@ -91,6 +91,26 @@ html[data-bg="chroma"], html[data-bg="chroma"] body, body[data-bg="chroma"] { ba
 .total-label { color: rgba(255, 255, 255, 0.65); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
 .total-val { font-family: "SF Mono", monospace; font-weight: 700; color: #2997ff; }
 
+.hud-clock-row {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+  font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.86);
+}
+.hud-clock-tz {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.72;
+  letter-spacing: 0.04em;
+}
+
 .credit-toast {
   position: absolute;
   top: -16px;

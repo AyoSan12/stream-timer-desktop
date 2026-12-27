@@ -76,9 +76,9 @@
       <!-- Step 0: Hello & Language -->
       <div id="obStep0" class="ob-panel">
         <div class="ob-hero-hello">
-          <div id="obHelloMark" class="splash-mark" style="width:56px;height:56px;border-radius:16px;margin:0 auto 10px;animation:none;" aria-hidden="true"></div>
+          <div id="obHelloMark" class="splash-mark ob-hero-mark" aria-hidden="true"></div>
           <h2 id="obHelloWord" class="ob-hello-word">Hello</h2>
-          <p class="ob-sub" style="margin-bottom:0;" data-i18n="ob.welcome.sub">Choose your preferred language to set up your local streaming workspace.</p>
+          <p class="ob-sub mb-0" data-i18n="ob.welcome.sub">Choose your preferred language to set up your local streaming workspace.</p>
         </div>
         <div id="obLangGrid" class="ob-lang-grid"></div>
       </div>
@@ -99,14 +99,14 @@
           <div class="row-2">
             <label class="field"><span data-i18n="ob.profile.currency">Operating Base Currency</span>
               <select id="obBaseCurrency"></select>
-              <div id="obCurQuickRow" class="btn-row" style="gap:6px;flex-wrap:wrap;margin-top:4px;" aria-label="Quick currency shortcuts"></div>
+              <div id="obCurQuickRow" class="ob-cur-quick" aria-label="Quick currency shortcuts"></div>
             </label>
             <div class="field">
               <span data-i18n="ob.profile.color">Profile Accent</span>
-              <div id="obColorSwatches" class="ob-swatch-row" style="height:37px;"></div>
+              <div id="obColorSwatches" class="ob-swatch-row h-control"></div>
             </div>
           </div>
-          <p class="helper-text" data-i18n="ob.profile.currencyHint">All timer tiers, membership pricing, and net revenue reports use this currency. 166 donor currencies auto-convert live.</p>
+          <p class="helper-text" data-i18n="ob.profile.currencyHint">All timer tiers, membership pricing, and net revenue reports use this currency. 30 offline baseline currencies (166 live after Update Rates).</p>
           <div id="obCurrencyPreview" class="mono-box"></div>
         </div>
       </div>
@@ -114,7 +114,7 @@
       <!-- Step 2: Mandatory Streamlabs Guided Setup -->
       <div id="obStep2" class="ob-panel" hidden>
         <h2 class="ob-title" data-i18n="ob.sl.title">Connect Streamlabs</h2>
-        <p class="ob-sub" style="margin-bottom:10px;" data-i18n="ob.sl.sub">Streamlabs Socket API powers real-time YouTube Super Chats, Memberships, Jewels, Twitch Subs, Bits &amp; Tips locally with zero port forwarding.</p>
+        <p class="ob-sub mb-25" data-i18n="ob.sl.sub">Streamlabs Socket API powers real-time YouTube Super Chats, Memberships, Jewels, Twitch Subs, Bits &amp; Tips locally with zero port forwarding.</p>
         <div id="obSlIllustration"></div>
         <div class="ob-steps-list">
           <span data-i18n="ob.sl.step1">1. Open Streamlabs Dashboard → Settings → API Settings.</span>
@@ -125,12 +125,15 @@
           <label class="field"><span data-i18n="ob.sl.tokenLabel">Streamlabs Socket API Token (Required)</span>
             <input id="obSlToken" type="password" autocomplete="off" placeholder="Paste Your Socket API Token here" data-i18n-ph="ob.sl.tokenPh">
           </label>
-          <div class="btn-row" style="justify-content:space-between;">
+          <div class="btn-row row-between">
             <div class="btn-row">
               <button id="obSlVerifyBtn" type="button" class="btn btn-sm btn-pill" data-i18n="ob.sl.verify">Verify Live Connection</button>
               <a class="btn btn-link" href="https://streamlabs.com/dashboard#/settings/api-settings" target="_blank" rel="noopener" data-i18n="ob.sl.openLink">Open Streamlabs API Settings ↗</a>
             </div>
             <span id="obSlVerifyStatus" class="pill" hidden></span>
+          </div>
+          <div class="ob-skip-row">
+            <button id="obSkipSlBtn" type="button" class="btn btn-link btn-sm" data-i18n="ob.sl.skip">Skip for now (use webhooks or manual tips)</button>
           </div>
         </div>
       </div>
@@ -149,11 +152,11 @@
             <span data-i18n="ob.plat.twDesc">Prime, Tier 1 / 2 / 3 Subscriptions, Gift Subs &amp; Bits with customizable Partner split.</span>
           </button>
         </div>
-        <div id="obYtHintWrap" class="card" style="padding:12px 16px;margin-bottom:10px;">
-          <strong style="font-size:12.5px;display:block;margin-bottom:3px;">YouTube Memberships: Smart Auto-Detection</strong>
+        <div id="obYtHintWrap" class="card card-pad-bar">
+          <strong class="label-block-title">YouTube Memberships: Smart Auto-Detection</strong>
           <span class="helper-text">Membership tiers are pre-configured for your currency and can be customized anytime in Settings → YouTube Catalog. Unrecognized live tiers are auto-detected for 1-click mapping with zero dropped events.</span>
         </div>
-        <div id="obTwSplitWrap" class="card" style="padding:14px 16px;" hidden>
+        <div id="obTwSplitWrap" class="card card-pad-sm" hidden>
           <label class="field"><span data-i18n="ob.plat.twSplit">Twitch Revenue Split (Finance)</span>
             <select id="obTwSplitSelect">
               <option value="50">Standard 50 / 50 (50% Twitch cut)</option>
@@ -167,24 +170,24 @@
       <!-- Step 4: Global & Regional Donation Gateways -->
       <div id="obStep4" class="ob-panel" hidden>
         <h2 class="ob-title" data-i18n="ob.dono.title">Choose Your Donation Platforms</h2>
-        <p class="ob-sub" style="margin-bottom:10px;" data-i18n="ob.dono.sub">Pick the global or regional tipping services you use. Country badges show where each platform operates.</p>
+        <p class="ob-sub mb-25" data-i18n="ob.dono.sub">Pick the global or regional tipping services you use. Country badges show where each platform operates.</p>
         <div id="obDonationCatalog" class="ob-platform-scroll"></div>
       </div>
 
       <!-- Step 5: Tailored Guided Setup & Launch -->
       <div id="obStep5" class="ob-panel" hidden>
         <h2 class="ob-title" data-i18n="ob.setup.title">Configure Selected Platforms</h2>
-        <p class="ob-sub" style="margin-bottom:10px;" data-i18n="ob.setup.sub">Streamlabs is ready. Configure any extra platforms now, or adjust them anytime in Integrations.</p>
+        <p class="ob-sub mb-25" data-i18n="ob.setup.sub">Streamlabs is ready. Configure any extra platforms now, or adjust them anytime in Integrations.</p>
         <div id="obSetupCards" class="ob-setup-list"></div>
-        <div id="obObsIllustration" style="margin-top:10px;"></div>
-        <p class="helper-text" style="margin-top:6px;" data-i18n="ob.setup.obsNote">Your private OBS Overlays (Timer, Goals, Milestones) &amp; OBS Control Dock are ready immediately inside the OBS Studio tab.</p>
+        <div id="obObsIllustration" class="mt-3"></div>
+        <p class="helper-text mt-1" data-i18n="ob.setup.obsNote">Your private OBS Overlays (Timer, Goals, Milestones) &amp; OBS Control Dock are ready immediately inside the OBS Studio tab.</p>
       </div>
     </div>
 
     <div class="ob-footer">
       <button id="obBackBtn" type="button" class="btn btn-pill" data-i18n="common.back">Back</button>
       <div class="btn-row">
-        <span id="obValidationMsg" class="helper-text" style="color:var(--danger);"></span>
+        <span id="obValidationMsg" class="helper-text text-danger"></span>
         <button id="obNextBtn" type="button" class="btn btn-primary btn-pill" data-i18n="ob.welcome.cta">Get Started</button>
       </div>
     </div>
@@ -216,7 +219,7 @@
           <span id="profileAvatar" class="prof-avatar">A</span>
           <span id="profileNameShort" class="prof-name-short">Profile</span>
           <span id="profUpdateDot" class="update-dot" hidden aria-hidden="true"></span>
-          <span aria-hidden="true" style="font-size:10px;color:var(--muted);">&#9662;</span>
+          <span aria-hidden="true" class="text-muted-xs">&#9662;</span>
         </button>
 
         <!-- Inline Native Window Controls (shown ONLY inside Tauri Desktop unified topbar) -->
@@ -261,10 +264,10 @@
 
           <div>
             <p class="pop-kicker" data-i18n="prof.appearance">Appearance</p>
-            <div class="segmented" style="width:100%;display:grid;grid-template-columns:1fr 1fr 1fr;" role="radiogroup" aria-label="Appearance theme">
-              <button type="button" class="seg-btn" data-theme-choice="system" data-i18n="prof.appAuto">Auto</button>
-              <button type="button" class="seg-btn" data-theme-choice="light" data-i18n="prof.appLight">Light</button>
-              <button type="button" class="seg-btn" data-theme-choice="dark" data-i18n="prof.appDark">Dark</button>
+            <div class="segmented grid-3-eq" role="radiogroup" aria-label="Appearance theme">
+              <button type="button" class="seg-btn" data-theme-choice="system" data-i18n="prof.appAuto" aria-pressed="false">Auto</button>
+              <button type="button" class="seg-btn" data-theme-choice="light" data-i18n="prof.appLight" aria-pressed="false">Light</button>
+              <button type="button" class="seg-btn" data-theme-choice="dark" data-i18n="prof.appDark" aria-pressed="false">Dark</button>
             </div>
           </div>
 
@@ -280,7 +283,7 @@
           <button id="popEditBtn" type="button" class="pop-item" data-i18n="prof.edit">Edit Profile…</button>
           <button id="popBackupBtn" type="button" class="pop-item" data-i18n="prof.backup">Export Backup (.stbackup)</button>
           <button id="popImportBtn" type="button" class="pop-item" data-i18n="prof.import">Import Backup…</button>
-          <button id="popAddBtn" type="button" class="pop-item" style="color:var(--accent);font-weight:600;" data-i18n="prof.addNew">Add New Profile…</button>
+          <button id="popAddBtn" type="button" class="pop-item text-accent" data-i18n="prof.addNew">Add New Profile…</button>
           <button id="popDeleteBtn" type="button" class="pop-item is-danger" data-i18n="prof.delete">Delete Profile…</button>
           <input id="backupFileInput" type="file" accept=".stbackup,.json" hidden aria-label="Import backup file">
         </div>
@@ -292,23 +295,23 @@
     <aside id="appSidebar" class="app-sidebar" aria-label="Workspace navigation">
       <nav id="mainNav" class="sidebar-nav" role="tablist" aria-label="Control panel systems">
         <div class="sidebar-group">
-          <button type="button" id="nav-home" class="nav-btn active" role="tab" aria-selected="true" data-view="home" title="Home">
+          <button type="button" id="nav-home" class="nav-btn active" role="tab" aria-selected="true" data-view="home" title="Home" data-i18n-title="nav.home">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.2L9 2.7l6.5 5.5"/><path d="M4.2 7.2V15h9.6V7.2"/></svg>
             <span class="nav-label" data-i18n="nav.home">Home</span>
           </button>
         </div>
 
         <div class="sidebar-group">
-          <span class="sidebar-kicker">Stream Tools</span>
-          <button type="button" id="nav-timer" class="nav-btn" role="tab" aria-selected="false" data-view="timer" title="Timer">
+          <span class="sidebar-kicker" data-i18n="nav.groupTools">Stream Tools</span>
+          <button type="button" id="nav-timer" class="nav-btn" role="tab" aria-selected="false" data-view="timer" title="Timer" data-i18n-title="nav.timer">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="10" r="6"/><path d="M9 6.8V10l2.2 1.3"/><path d="M7 2.2h4"/></svg>
             <span class="nav-label" data-i18n="nav.timer">Timer</span>
           </button>
-          <button type="button" id="nav-goals" class="nav-btn" role="tab" aria-selected="false" data-view="goals" title="Goals &amp; Milestones">
+          <button type="button" id="nav-goals" class="nav-btn" role="tab" aria-selected="false" data-view="goals" title="Goals &amp; Milestones" data-i18n-title="nav.goals">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><circle cx="9" cy="9" r="3.4"/><circle cx="9" cy="9" r="1" fill="currentColor"/></svg>
             <span class="nav-label" data-i18n="nav.goals">Goals &amp; Milestones</span>
           </button>
-          <button type="button" id="nav-alerts" class="nav-btn" role="tab" aria-selected="false" data-view="alerts" title="Alerts &amp; Mediashare">
+          <button type="button" id="nav-alerts" class="nav-btn" role="tab" aria-selected="false" data-view="alerts" title="Alerts &amp; Mediashare" data-i18n-title="nav.alerts">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5V8.3a4.5 4.5 0 0 1 9 0v4.2l1.3 1.5H3.2z"/><path d="M7.4 15.6a1.8 1.8 0 0 0 3.2 0"/></svg>
             <span class="nav-label" data-i18n="nav.alerts">Alerts &amp; Mediashare</span>
             <span id="navAlertsReviewBadge" class="nav-badge" hidden>0</span>
@@ -316,31 +319,31 @@
         </div>
 
         <div class="sidebar-group">
-          <span class="sidebar-kicker">Revenue</span>
-          <button type="button" id="nav-donations" class="nav-btn" role="tab" aria-selected="false" data-view="donations" title="Donations">
+          <span class="sidebar-kicker" data-i18n="nav.groupRevenue">Revenue</span>
+          <button type="button" id="nav-donations" class="nav-btn" role="tab" aria-selected="false" data-view="donations" title="Donations" data-i18n-title="nav.donations">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15s-5.8-3.6-5.8-7.5A3.3 3.3 0 0 1 9 5.3a3.3 3.3 0 0 1 5.8 2.2C14.8 11.4 9 15 9 15z"/></svg>
             <span class="nav-label" data-i18n="nav.donations">Donations</span>
           </button>
-          <button type="button" id="nav-finance" class="nav-btn" role="tab" aria-selected="false" data-view="finance" title="Finance">
+          <button type="button" id="nav-finance" class="nav-btn" role="tab" aria-selected="false" data-view="finance" title="Finance" data-i18n-title="nav.finance">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13.5h12"/><path d="M5 11V8"/><path d="M9 11V4.5"/><path d="M13 11V6.5"/></svg>
             <span class="nav-label" data-i18n="nav.finance">Finance</span>
           </button>
         </div>
 
         <div class="sidebar-group">
-          <span class="sidebar-kicker">Broadcast</span>
-          <button type="button" id="nav-overlay" class="nav-btn" role="tab" aria-selected="false" data-view="overlay" title="OBS Studio">
+          <span class="sidebar-kicker" data-i18n="nav.groupBroadcast">Broadcast</span>
+          <button type="button" id="nav-overlay" class="nav-btn" role="tab" aria-selected="false" data-view="overlay" title="OBS Studio" data-i18n-title="nav.overlay">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3.5" width="13.6" height="9.2" rx="2"/><path d="M6.5 15.2h5"/></svg>
             <span class="nav-label" data-i18n="nav.overlay">OBS Studio</span>
           </button>
-          <button type="button" id="nav-integrations" class="nav-btn" role="tab" aria-selected="false" data-view="integrations" title="Integrations">
+          <button type="button" id="nav-integrations" class="nav-btn" role="tab" aria-selected="false" data-view="integrations" title="Integrations" data-i18n-title="nav.integrations">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.2 10.8l3.6-3.6"/><path d="M8.5 5.3l1.6-1.6a2.8 2.8 0 0 1 4 4l-1.6 1.6"/><path d="M9.5 12.7l-1.6 1.6a2.8 2.8 0 1 1-4-4l1.6-1.6"/></svg>
             <span class="nav-label" data-i18n="nav.integrations">Integrations</span>
           </button>
         </div>
 
         <div class="sidebar-group sidebar-footer">
-          <button type="button" id="nav-settings" class="nav-btn" role="tab" aria-selected="false" data-view="settings" title="Settings">
+          <button type="button" id="nav-settings" class="nav-btn" role="tab" aria-selected="false" data-view="settings" title="Settings" data-i18n-title="nav.settings">
             <svg class="nav-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="2.5"/><path d="M9 2.5v1.6M9 13.9v1.6M2.5 9h1.6M13.9 9h1.6M4.4 4.4l1.1 1.1M12.5 12.5l1.1 1.1M13.6 4.4l-1.1 1.1M5.5 12.5l-1.1 1.1"/></svg>
             <span class="nav-label" data-i18n="nav.settings">Settings</span>
           </button>
@@ -358,9 +361,10 @@
           <h1 class="view-title" data-i18n="home.title">Home</h1>
           <p class="view-sub" data-i18n="home.sub">Pre-flight readiness, live stream pulse, and quick actions at a glance.</p>
         </div>
-        <span id="homeProfilePill" class="pill">USD · EN</span>
+        <span id="homeProfilePill" class="pill" hidden>USD · EN</span>
       </div>
 
+      <div class="view-scroll"><div class="view-scroll-inner">
       <div id="homeYtAlert" class="yt-alert-banner" hidden></div>
 
       <section class="home-hero" aria-label="Live stream pulse">
@@ -368,75 +372,68 @@
           <div id="homeClock" class="home-clock">00:00:00</div>
           <div>
             <span id="homeStatePill" class="pill pill-accent">PAUSED</span>
-            <div id="homeObsCount" style="font-size:12px;color:rgba(255,255,255,0.65);margin-top:4px;">OBS Overlay: 0 connected</div>
+            <div id="homeObsCount" class="hero-sub-light">OBS Overlay: 0 connected</div>
           </div>
         </div>
         <div class="btn-row">
           <button id="homeToggleBtn" type="button" class="btn btn-hero-primary">Resume</button>
           <button id="homeAdd5Btn" type="button" class="btn btn-hero-dark">+5 min</button>
-          <button id="homeCopyObsBtn" type="button" class="btn btn-hero-dark" data-i18n="home.copyObs">Copy OBS URL</button>
+          <button id="homeCopyObsBtn" type="button" class="btn btn-hero-dark" data-i18n="home.copyObs" title="Copies the Timer OBS overlay URL">Copy Timer URL</button>
         </div>
       </section>
 
-      <div class="home-bento">
+      <div class="grid-home-main">
         <section class="card" aria-labelledby="homeReadyTitle">
           <div class="card-head">
-            <h2 id="homeReadyTitle" class="card-title" data-i18n="home.readiness">Pre-Flight Readiness</h2>
-            <span class="card-caption" data-i18n="home.readinessSub">Click any item to configure</span>
+            <h2 id="homeReadyTitle" class="card-title" data-i18n="home.readiness">Pre-Flight</h2>
           </div>
           <div id="homeReadinessList" class="check-list"></div>
         </section>
 
-        <section class="card" aria-labelledby="homeRevTitle">
+        <section class="card home-rev-card" aria-labelledby="homeRevTitle">
           <div class="card-head">
             <h2 id="homeRevTitle" class="card-title" data-i18n="home.revenuePulse">Revenue Pulse</h2>
             <button type="button" class="btn btn-link" data-goto="finance" data-i18n="home.openFinance">Open Finance →</button>
           </div>
           <div class="rev-pulse-main">
-            <div class="rev-pulse-lbl" data-i18n="home.activeNet">Active Cycle Net</div>
+            <div class="rev-pulse-lbl" data-i18n="home.activeNet">Active Session Net</div>
             <div id="homeActiveNet" class="rev-pulse-val">$0.00</div>
             <div id="homeActivePayout" class="rev-pulse-payout" hidden></div>
             <div id="homeActiveSub" class="rev-pulse-sub">Gross $0.00 · 0 tx</div>
           </div>
-          <div class="rev-pulse-prev">
+          <div class="rev-pulse-prev mb-2">
             <div>
-              <div style="font-size:11px;color:var(--muted);" data-i18n="home.lastArchived">Last Archived Cycle</div>
+              <div data-i18n="home.lastArchived" class="text-muted-sm">Last Archived Cycle</div>
               <strong id="homePrevLabel">-</strong>
             </div>
-            <div style="text-align:right;">
-              <strong id="homePrevNet" style="font-family:var(--font-mono);">-</strong>
+            <div class="text-right">
+              <strong id="homePrevNet" class="font-mono">-</strong>
               <div id="homePrevPayout" class="amt-sub" hidden></div>
             </div>
           </div>
           <button id="homeGoalPulse" type="button" class="home-goal-pulse" data-goto="goals" hidden>
             <div class="home-goal-pulse-head">
               <strong id="homeGoalTitle">Donation Goal</strong>
-              <span id="homeGoalNums" style="font-family:var(--font-mono);">0 / 0</span>
+              <span id="homeGoalNums" class="font-mono">0 / 0</span>
             </div>
             <div class="home-goal-track"><div id="homeGoalFill" class="home-goal-fill" style="width:0%;"></div></div>
           </button>
-        </section>
-
-        <section class="card" aria-labelledby="homeQaTitle">
-          <div class="card-head">
-            <h2 id="homeQaTitle" class="card-title" data-i18n="home.quickActions">Quick Controls</h2>
-          </div>
           <div class="qa-grid">
-            <button id="homeQaRush" type="button" class="qa-tile">
+            <button id="homeQaRush" type="button" class="qa-tile" title="Highlights the Timer overlay with a Rush banner">
               <strong data-i18n="home.qaRush">Billing Rush</strong>
               <span id="homeQaRushSub">Inactive</span>
             </button>
             <button type="button" class="qa-tile" data-goto="donations">
               <strong data-i18n="home.qaGift">Record Gift</strong>
-              <span>Manual / Cash</span>
+              <span data-i18n="home.qaManualSub">Manual</span>
             </button>
-            <button id="homeQaCycle" type="button" class="qa-tile">
-              <strong data-i18n="home.qaCycle">New Cycle (0)</strong>
-              <span>Archive &amp; Reset</span>
+            <button id="homeQaCycle" type="button" class="qa-tile" title="Manage and archive sessions in Finance">
+              <strong data-i18n="home.qaCycle">New Session (0)</strong>
+              <span data-i18n="home.qaCycleSub">Manage Sessions</span>
             </button>
             <button id="homeQaExport" type="button" class="qa-tile">
-              <strong data-i18n="home.qaExport">Export Report</strong>
-              <span>Excel · CSV · PDF</span>
+              <strong data-i18n="home.qaExport">Export</strong>
+              <span>XLSX · CSV · PDF</span>
             </button>
           </div>
         </section>
@@ -449,6 +446,7 @@
         </div>
         <div id="homeActivityStrip" class="activity-strip"></div>
       </section>
+      </div></div>
     </section>
 
     <!-- ═══════════════ VIEW 2: TIMER (UNIFIED CONTROLS + TIERS + TRIGGERS) ═══════════════ -->
@@ -459,16 +457,16 @@
           <p class="view-sub" data-i18n="timer.sub">Live countdown, precision adjustments, donation tiers, and platform triggers.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Timer sections">
-          <button type="button" class="seg-btn active" data-timer-tab="controls" data-i18n="timer.tabControls">Controls</button>
-          <button type="button" class="seg-btn" data-timer-tab="tiers" data-i18n="rules.tabTiers">Donation Tiers</button>
-          <button type="button" class="seg-btn" data-timer-tab="triggers" data-i18n="rules.tabTriggers">Triggers</button>
+          <button type="button" class="seg-btn active" data-timer-tab="controls" data-i18n="timer.tabControls" role="tab" aria-selected="true" tabindex="0">Controls</button>
+          <button type="button" class="seg-btn" data-timer-tab="tiers" data-i18n="rules.tabTiers" role="tab" aria-selected="false" tabindex="-1">Donation Tiers</button>
+          <button type="button" class="seg-btn" data-timer-tab="triggers" data-i18n="rules.tabTriggers" role="tab" aria-selected="false" tabindex="-1">Triggers</button>
         </div>
       </div>
 
-      <div id="timerPanelControls">
+      <div id="timerPanelControls" class="view-scroll"><div class="view-scroll-inner">
         <section class="timer-hero" aria-label="Live countdown">
-          <div style="display:inline-flex;align-items:center;gap:8px;justify-content:center;">
-            <span id="timerHeroLabel" style="font-size:11.5px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--accent);opacity:0.92;">STREAM TIMER</span>
+          <div class="btn-inline-icon">
+            <span id="timerHeroLabel" class="hero-kicker-accent">STREAM TIMER</span>
             <span id="timerStatePill" class="pill pill-accent">PAUSED</span>
           </div>
           <div id="countdown" class="countdown" role="timer" aria-label="Time remaining">00:00:00</div>
@@ -487,23 +485,23 @@
             <div class="card-head">
               <h2 id="precTitle" class="card-title" data-i18n="timer.precision">Precision Control</h2>
             </div>
-            <div class="row-2" style="align-items:end;margin-bottom:12px;">
-              <label class="field"><span data-i18n="timer.setMinutes">Set minutes</span>
+            <div class="input-action-row mb-3">
+              <label class="field input-min-short"><span data-i18n="timer.setMinutes">Quick Set (Minutes)</span>
                 <input id="setMinutesIn" type="number" min="0" step="1" value="10">
               </label>
-              <button id="setMinutesBtn" type="button" class="btn btn-dark btn-pill">Set</button>
+              <button id="setMinutesBtn" type="button" class="btn btn-pill h-control" data-i18n="timer.set">Set</button>
             </div>
             <hr class="hairline">
             <p class="section-kicker" data-i18n="timer.manualAdj">Manual Adjustment</p>
-            <div class="row-3" style="margin-bottom:10px;">
-              <label class="field">Hours<input id="adjH" type="number" min="0" value="0"></label>
-              <label class="field">Minutes<input id="adjM" type="number" min="0" value="5"></label>
-              <label class="field">Seconds<input id="adjS" type="number" min="0" value="0"></label>
+            <div class="row-3 mb-25">
+              <label class="field"><span data-i18n="timer.hours">Hours</span><input id="adjH" type="number" min="0" value="0"></label>
+              <label class="field"><span data-i18n="timer.minutes">Minutes</span><input id="adjM" type="number" min="0" value="5"></label>
+              <label class="field"><span data-i18n="timer.seconds">Seconds</span><input id="adjS" type="number" min="0" value="0"></label>
             </div>
             <div class="btn-row">
-              <button id="adjAddBtn" type="button" class="btn btn-primary btn-pill btn-sm">Add</button>
-              <button id="adjSubBtn" type="button" class="btn btn-pill btn-sm">Subtract</button>
-              <button id="adjSetBtn" type="button" class="btn btn-pill btn-sm">Set Exact</button>
+              <button id="adjAddBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="timer.add">Add</button>
+              <button id="adjSubBtn" type="button" class="btn btn-pill btn-sm" data-i18n="timer.subtract">Subtract</button>
+              <button id="adjSetBtn" type="button" class="btn btn-pill btn-sm" data-i18n="timer.setExact">Set Exact</button>
             </div>
           </section>
 
@@ -512,68 +510,69 @@
               <h2 id="sessOvTitle" class="card-title" data-i18n="timer.overview">Session Overview</h2>
             </div>
             <div class="stack-sm">
-              <div class="fin-deduct-row"><span data-i18n="timer.gross">Gross Donations</span><strong id="statGross" style="font-family:var(--font-mono);">$0.00</strong></div>
+              <div class="fin-deduct-row"><span data-i18n="timer.gross">Gross Donations</span><strong id="statGross" class="font-mono">$0.00</strong></div>
               <div class="fin-deduct-row">
                 <span data-i18n="timer.added">Total Time Added</span>
                 <div class="btn-row">
-                  <strong id="statAdded" style="font-family:var(--font-mono);">0h 0m</strong>
-                  <button id="resetAddedBtn" type="button" class="btn btn-link" data-i18n="timer.resetAdded">Reset</button>
+                  <strong id="statAdded" class="font-mono">0h 0m</strong>
+                  <button id="resetAddedBtn" type="button" class="btn btn-link" data-i18n="common.clear">Clear</button>
                 </div>
               </div>
-              <div class="fin-deduct-row"><span data-i18n="timer.count">Donation Count</span><strong id="statCount" style="font-family:var(--font-mono);">0</strong></div>
+              <div class="fin-deduct-row"><span data-i18n="timer.count">Donation Count</span><strong id="statCount" class="font-mono">0</strong></div>
               <hr class="hairline">
               <div class="fin-deduct-row">
                 <span data-i18n="rules.title">Credit Rules</span>
                 <div class="btn-row">
-                  <span id="timerRulesSummary" class="helper-text" style="margin:0;">3 tiers · 9/9 triggers</span>
+                  <span id="timerRulesSummary" class="helper-text m-0">3 tiers · 9/9 triggers</span>
                   <button id="timerGoRulesBtn" type="button" class="btn btn-link" data-i18n="timer.configureRules">Configure →</button>
                 </div>
               </div>
             </div>
           </section>
         </div>
-      </div>
+      </div></div>
 
-      <div id="timerPanelTiers" class="grid-2" hidden>
+      <div id="timerPanelTiers" class="split-pane" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Active Tiers</h2>
+            <h2 class="card-title" data-i18n="rules.activeTiers">Active Tiers</h2>
             <div class="btn-row">
-              <span id="rulesAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
-              <button id="rulesCurBadge" type="button" class="pill" style="cursor:pointer;" title="Change operating currency">USD · Change</button>
+              <span id="rulesAutoSavedPill" class="pill pill-ok" data-i18n="timer.autoSaved" hidden>Auto-saved</span>
+              <button id="rulesCurBadge" type="button" class="pill cursor-pointer" title="Change operating currency">USD · Change</button>
             </div>
           </div>
-          <label class="field" style="margin-bottom:8px;">How Donations Add Time
+          <label class="field mb-2"><span data-i18n="rules.matchingMode">How Donations Add Time</span>
             <select id="rulesMode">
               <option value="greedy">Stack Multiples (e.g. $5 = 5x of $1 tier)</option>
               <option value="threshold">Single Highest Tier (no stacking)</option>
             </select>
           </label>
-          <div id="rulesModePreview" class="mono-box" style="margin-bottom:10px;font-family:var(--font-body);font-size:12px;color:var(--fg-2);word-break:normal;overflow-wrap:break-word;"></div>
+          <div id="rulesModePreview" class="mono-box mono-note mb-25"></div>
           <div id="rulesTierList" class="stack-sm"></div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
-          <div class="card-head"><h2 class="card-title">Add / Update Tier</h2></div>
+          <div class="card-head"><h2 class="card-title" data-i18n="rules.addTierTitle">Add / Update Tier</h2></div>
           <div class="stack-sm">
-            <label class="field"><span id="newTierMinLbl">Minimum Gift</span><input id="newTierMin" type="number" min="0.01" step="any" value="25"></label>
+            <label class="field"><span id="newTierMinLbl" data-i18n="rules.minGift">Minimum Gift</span><input id="newTierMin" type="number" min="0.01" step="any" value="25"></label>
             <div class="row-3">
-              <label class="field">Hours<input id="newTierH" type="number" min="0" value="1"></label>
-              <label class="field">Minutes<input id="newTierM" type="number" min="0" value="0"></label>
-              <label class="field">Seconds<input id="newTierS" type="number" min="0" value="0"></label>
+              <label class="field"><span data-i18n="timer.hours">Hours</span><input id="newTierH" type="number" min="0" value="1"></label>
+              <label class="field"><span data-i18n="timer.minutes">Minutes</span><input id="newTierM" type="number" min="0" value="0"></label>
+              <label class="field"><span data-i18n="timer.seconds">Seconds</span><input id="newTierS" type="number" min="0" value="0"></label>
             </div>
-            <button id="addTierBtn" type="button" class="btn btn-dark btn-pill btn-full">Add Tier</button>
+            <button id="addTierBtn" type="button" class="btn btn-primary btn-pill btn-full" data-i18n="rules.addTierBtn">Add Tier</button>
           </div>
         </section>
+        </div>
       </div>
 
-      <div id="timerPanelTriggers" hidden>
+      <div id="timerPanelTriggers" class="view-scroll" hidden><div class="view-scroll-narrow">
         <section class="card">
           <div class="card-head">
-            <div>
-              <h2 class="card-title">Timer Triggers</h2>
-              <p class="helper-text" style="margin:2px 0 0;">Choose which platform events extend the countdown. Changes save automatically.</p>
-            </div>
-            <span id="triggersAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+            <h2 class="card-title">Timer Triggers</h2>
+            <span id="triggersAutoSavedPill" class="pill pill-ok" hidden>Auto-saved</span>
           </div>
           <div class="row-2">
             <div class="stack-sm">
@@ -591,27 +590,26 @@
             </div>
           </div>
           <hr class="hairline">
-          <div class="btn-row" style="justify-content:space-between;">
-            <span class="helper-text" style="margin:0;">Need to adjust membership prices or time rules?</span>
+          <div class="btn-row row-between">
             <div class="btn-row">
-              <button type="button" class="btn btn-link btn-sm" data-open-yt-catalog>Manage YouTube Membership tiers &amp; prices →</button>
-              <button type="button" class="btn btn-link btn-sm" data-open-tw-catalog>Manage Twitch tier prices →</button>
+              <button type="button" class="btn btn-link btn-sm" data-open-yt-catalog>YouTube Catalog →</button>
+              <button type="button" class="btn btn-link btn-sm" data-open-tw-catalog>Twitch Catalog →</button>
             </div>
           </div>
         </section>
-      </div>
+      </div></div>
     </section>
 
     <!-- ═══════════════ VIEW 2B: GOALS & MILESTONES (DONOGOALS) ═══════════════ -->
     <section class="view" id="view-goals" role="tabpanel" aria-labelledby="nav-goals">
       <div class="view-head">
         <div>
-          <h1 class="view-title">Goals &amp; Milestones</h1>
-          <p class="view-sub">Live donation progress bars, multi-target ladders, and custom milestone challenges.</p>
+          <h1 class="view-title" data-i18n="nav.goals">Goals &amp; Milestones</h1>
+          <p class="view-sub" data-i18n="goals.sub">Live donation progress bars, multi-target ladders, and custom milestone challenges.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Goal sections">
-          <button type="button" class="seg-btn active" data-goal-tab="progress">Goal &amp; Progress</button>
-          <button type="button" class="seg-btn" data-goal-tab="milestones">Custom Milestones</button>
+          <button type="button" class="seg-btn active" data-goal-tab="progress" role="tab" aria-selected="true" tabindex="0" data-i18n="goals.tabProgress">Goal &amp; Progress</button>
+          <button type="button" class="seg-btn" data-goal-tab="milestones" role="tab" aria-selected="false" tabindex="-1" data-i18n="goals.tabMilestones">Custom Milestones</button>
         </div>
       </div>
 
@@ -622,10 +620,10 @@
           <span id="goalScopeMeta" class="helper-text">Single Target · Auto-tracking</span>
         </div>
         <div class="btn-row">
-          <button id="goalNewBtn" type="button" class="btn btn-pill btn-sm">+ New Goal</button>
-          <button id="goalDeleteBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Delete</button>
-          <button id="goalCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy OBS URL</button>
-          <button id="goalOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm">OBS Studio →</button>
+          <button id="goalNewBtn" type="button" class="btn btn-pill btn-sm" data-i18n="goals.newGoal">+ New Goal</button>
+          <button id="goalDeleteBtn" type="button" class="btn btn-pill btn-sm text-danger" hidden data-i18n="common.delete">Delete</button>
+          <button id="goalCopyObsBtn" type="button" class="btn btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
+          <button id="goalOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.openObs">OBS Studio →</button>
         </div>
       </div>
 
@@ -633,39 +631,40 @@
       <section class="goal-hero" aria-label="Live goal overlay preview">
         <div class="goal-hero-head">
           <div class="btn-row">
-            <span class="goal-hero-kicker">LIVE OVERLAY PREVIEW</span>
+            <span class="goal-hero-kicker" data-i18n="goals.livePreview">LIVE OVERLAY PREVIEW</span>
             <span id="goalModeBadge" class="pill">Single Target</span>
           </div>
-          <span id="goalAutoSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+          <span id="goalAutoSavedPill" class="pill pill-ok" data-i18n="timer.autoSaved" hidden>Auto-saved</span>
         </div>
         <div id="goalLivePreviewBox" class="goal-hero-stage"></div>
       </section>
 
-      <!-- Sub-tab 1: Goal & Progress (Balanced 2-column native layout) -->
-      <div id="goalPanelProgress" class="grid-2">
+      <!-- Sub-tab 1: Goal & Progress -->
+      <div id="goalPanelProgress" class="split-pane">
+        <div class="pane">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Goal Setup</h2>
+            <h2 class="card-title" data-i18n="goals.setupTitle">Goal Setup</h2>
           </div>
           <div class="stack-sm">
-            <label class="field">Title
-              <input id="goalTitleIn" type="text" maxlength="80" placeholder="e.g. Donation Goal">
+            <label class="field"><span data-i18n="goals.fieldTitle">Title</span>
+              <input id="goalTitleIn" type="text" maxlength="80" placeholder="e.g. Donation Goal" data-i18n-ph="goals.titlePh">
             </label>
 
             <div id="goalSingleTargetCard" class="stack-sm">
-              <div class="btn-row" style="align-items:end;width:100%;">
-                <label class="field" style="flex:1;"><span id="goalTargetLbl">Target Amount</span>
+              <div class="btn-row items-end-full">
+                <label class="field flex-1"><span id="goalTargetLbl" data-i18n="goals.targetAmount">Target Amount</span>
                   <input id="goalTargetIn" type="number" min="0" step="any" value="250000">
                 </label>
-                <button id="goalSaveTargetBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Target</button>
+                <button id="goalSaveTargetBtn" type="button" class="btn btn-primary btn-pill btn-sm h-control" data-i18n="goals.saveTarget">Save Target</button>
               </div>
-              <p class="helper-text">Enter 0 to remove the target and run as an open counter.</p>
+              <p class="helper-text" data-i18n="goals.targetZeroHelp">Enter 0 to remove the target and run as an open counter.</p>
             </div>
 
             <div id="goalMultiSummaryCard" class="stack-sm" hidden>
-              <div class="btn-row" style="justify-content:space-between;width:100%;">
-                <span class="section-kicker" style="margin:0;">Active Milestone Ladder</span>
-                <button id="goalJumpMsBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
+              <div class="btn-row row-between-full">
+                <span class="section-kicker m-0" data-i18n="goals.ladder">Active Milestone Ladder</span>
+                <button id="goalJumpMsBtn" type="button" class="btn btn-link btn-sm" data-i18n="goals.editMilestones">Edit Milestones →</button>
               </div>
               <div id="goalMultiSummaryList" class="stack-sm"></div>
             </div>
@@ -673,99 +672,104 @@
             <hr class="hairline">
 
             <label class="toggle-row">
-              <span>Multi-Target Mode</span>
+              <span data-i18n="goals.multiMode">Multi-Target Mode</span>
               <input id="goalMultiChk" type="checkbox">
             </label>
-            <p class="helper-text">Line up several milestone targets. When one is reached, progress automatically advances to the next.</p>
-            <label id="goalMultiDispWrap" class="field" hidden>Multi-Target Display
+            <p class="helper-text" data-i18n="goals.multiHelp">Line up several milestone targets. When one is reached, progress automatically advances to the next.</p>
+            <label id="goalMultiDispWrap" class="field" hidden><span data-i18n="goals.multiDispLbl">Multi-Target Display</span>
               <select id="goalMultiDispSel">
-                <option value="active_only">Active Target Only (auto-advances)</option>
-                <option value="show_all">Show All Targets at Once</option>
+                <option value="active_only" data-i18n="goals.multiActiveOnly">Active Target Only (auto-advances)</option>
+                <option value="show_all" data-i18n="goals.multiShowAll">Show All Targets at Once</option>
               </select>
             </label>
 
             <hr class="hairline">
 
-            <p class="section-kicker">Overlay Display</p>
-            <label class="toggle-row"><span>Hide Progress Bar</span><input id="goalHideBarChk" type="checkbox"></label>
-            <label class="toggle-row"><span>Hide Amount</span><input id="goalHideAmtChk" type="checkbox"></label>
-            <label class="toggle-row"><span>Show Percentage</span><input id="goalShowPctChk" type="checkbox"></label>
-            <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input id="goalShowCodeChk" type="checkbox" checked></label>
-            <label id="goalShowPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Equivalent</span><input id="goalShowPayoutChk" type="checkbox"></label>
+            <p class="section-kicker" data-i18n="goals.overlayDisplay">Overlay Display</p>
+            <label class="toggle-row"><span data-i18n="goals.hideBar">Hide Progress Bar</span><input id="goalHideBarChk" type="checkbox"></label>
+            <label class="toggle-row"><span data-i18n="goals.hideAmt">Hide Amount</span><input id="goalHideAmtChk" type="checkbox"></label>
+            <label class="toggle-row"><span data-i18n="goals.showPct">Show Percentage</span><input id="goalShowPctChk" type="checkbox"></label>
+            <label class="toggle-row"><span data-i18n="goals.showCode">Show Currency Code (e.g. IDR / USD)</span><input id="goalShowCodeChk" type="checkbox" checked></label>
+            <label id="goalShowPayoutWrap" class="toggle-row" hidden><span data-i18n="goals.showPayoutEquiv">Show Home / Payout Equivalent</span><input id="goalShowPayoutChk" type="checkbox"></label>
           </div>
         </section>
-
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Amount Collected</h2>
-            <button id="goalResetAmtBtn" type="button" class="btn btn-link btn-sm" style="color:var(--danger);">Reset to 0</button>
+            <h2 class="card-title" data-i18n="goals.collectedTitle">Amount Collected</h2>
+            <button id="goalResetAmtBtn" type="button" class="btn btn-link btn-sm text-danger" data-i18n="goals.resetZero">Reset to 0</button>
           </div>
           <div class="stack-sm">
             <label class="toggle-row">
-              <span>Auto-increment with every incoming gift</span>
+              <span data-i18n="goals.autoTrack">Auto-increment with every incoming gift</span>
               <input id="goalAutoTrackChk" type="checkbox" checked>
             </label>
-            <div class="btn-row" style="align-items:end;width:100%;">
-              <label class="field" style="flex:1;"><span id="goalCollectedLbl">Amount Collected</span>
+            <div class="btn-row items-end-full">
+              <label class="field flex-1"><span id="goalCollectedLbl" data-i18n="goals.collectedTitle">Amount Collected</span>
                 <input id="goalCollectedIn" type="number" min="0" step="any" value="0">
               </label>
-              <button id="goalSaveAmtBtn" type="button" class="btn btn-primary btn-pill btn-sm" style="height:37px;">Save Amount</button>
+              <button id="goalSaveAmtBtn" type="button" class="btn btn-primary btn-pill btn-sm h-control" data-i18n="goals.saveAmount">Save Amount</button>
             </div>
             <hr class="hairline">
-            <p class="section-kicker">Recalculate from Donations</p>
-            <p class="helper-text">Sum donations received since a date and time, then apply the total to this goal.</p>
+            <p class="section-kicker" data-i18n="goals.recalcTitle">Recalculate from Donations</p>
+            <p class="helper-text" data-i18n="goals.recalcHelp">Sum donations received since a date and time, then apply the total to this goal.</p>
             <div class="btn-row">
-              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="active_session">Active Cycle</button>
-              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="today">Today 00:00</button>
-              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="month">This Month</button>
-              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="all">All Time</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="active_session" data-i18n="goals.presetActive">Active Session</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="today" data-i18n="goals.presetToday">Today 00:00</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="month" data-i18n="goals.presetMonth">This Month</button>
+              <button type="button" class="btn btn-pill btn-sm" data-goal-preset="all" data-i18n="goals.presetAll">All Time</button>
             </div>
             <div class="row-2">
-              <label class="field">From Date<input id="goalFromDate" type="date"></label>
-              <label class="field">Hours<input id="goalFromTime" type="time" value="00:00"></label>
+              <label class="field"><span data-i18n="goals.fromDate">From Date</span><input id="goalFromDate" type="date"></label>
+              <label class="field"><span data-i18n="goals.fromTime">From Time</span><input id="goalFromTime" type="time" value="00:00"></label>
             </div>
-            <button id="goalCalcSetBtn" type="button" class="btn btn-dark btn-pill btn-full">Calculate &amp; Set</button>
+            <button id="goalCalcSetBtn" type="button" class="btn btn-primary btn-pill btn-full" data-i18n="goals.calcSet">Calculate &amp; Set</button>
           </div>
         </section>
+        </div>
       </div>
 
-      <!-- Sub-tab 2: Custom Milestones (Donogoals Challenge List) -->
-      <div id="goalPanelMilestones" class="grid-2" hidden>
+      <!-- Sub-tab 2: Custom Milestones -->
+      <div id="goalPanelMilestones" class="split-pane" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">Custom Milestone Challenges</h2>
-              <p class="helper-text" style="margin:2px 0 0;">Set target amounts and custom rewards. Milestones unlock automatically as donations arrive.</p>
+              <h2 class="card-title" data-i18n="goals.msTitle">Custom Milestone Challenges</h2>
+              <p class="helper-text mt-tight" data-i18n="goals.msSub">Set target amounts and custom rewards. Milestones unlock automatically as donations arrive.</p>
             </div>
             <span id="goalMsCountPill" class="pill pill-accent">0 / 0</span>
           </div>
-          <div id="goalMsSingleNotice" class="yt-alert-banner" style="margin-bottom:10px;padding:10px 12px;" hidden>
+          <div id="goalMsSingleNotice" class="yt-alert-banner notice-pad" hidden>
             <div>
-              <strong>Single-Target Mode is currently active on the Goal Bar</strong>
-              <span>Your Milestone Board OBS overlay still shows these challenges, or enable Multi-Target Mode so the Goal Bar auto-advances through them too.</span>
+              <strong data-i18n="goals.msSingleTitle">Single-Target Mode is currently active on the Goal Bar</strong>
+              <span data-i18n="goals.msSingleDesc">Your Milestone Board OBS overlay still shows these challenges, or enable Multi-Target Mode so the Goal Bar auto-advances through them too.</span>
             </div>
-            <button id="goalEnableMultiBtn" type="button" class="btn btn-primary btn-pill btn-sm">Enable Multi-Target</button>
+            <button id="goalEnableMultiBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.enableMultiBtn">Enable Multi-Target</button>
           </div>
           <div id="goalMsList" class="stack-sm"></div>
         </section>
-
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
-          <div class="card-head"><h2 class="card-title">Add Milestone</h2></div>
+          <div class="card-head"><h2 class="card-title" data-i18n="goals.addMsTitle">Add Milestone</h2></div>
           <div class="stack-sm">
-            <label class="field"><span id="goalNewMsAmtLbl">Target Amount</span>
-              <input id="goalNewMsAmt" type="number" min="0.01" step="any" placeholder="e.g. 500000">
+            <label class="field"><span id="goalNewMsAmtLbl" data-i18n="goals.targetAmount">Target Amount</span>
+              <input id="goalNewMsAmt" type="number" min="0.01" step="any" placeholder="e.g. 500000" data-i18n-ph="goals.msAmtPh">
             </label>
-            <label class="field">Challenge / Reward Title
-              <input id="goalNewMsLabel" type="text" maxlength="80" placeholder="e.g. Nyanyi 1 Lagu Request">
+            <label class="field"><span data-i18n="goals.msRewardLbl">Challenge / Reward Title</span>
+              <input id="goalNewMsLabel" type="text" maxlength="80" placeholder="e.g. Sing 1 Request" data-i18n-ph="goals.msRewardPh">
             </label>
-            <button id="goalAddMsBtn" type="button" class="btn btn-dark btn-pill btn-full">+ Add Milestone</button>
+            <button id="goalAddMsBtn" type="button" class="btn btn-primary btn-pill btn-full" data-i18n="goals.addMsBtn">+ Add Milestone</button>
             <hr class="hairline">
-            <div class="btn-row" style="justify-content:space-between;">
-              <span class="helper-text">Want this list on stream?</span>
-              <button id="goalOpenMsObsBtn" type="button" class="btn btn-link btn-sm">Open Milestone Board OBS Layer →</button>
+            <div class="btn-row row-between">
+              <span class="helper-text" data-i18n="goals.msObsPrompt">Want this list on stream?</span>
+              <button id="goalOpenMsObsBtn" type="button" class="btn btn-link btn-sm" data-i18n="goals.openMsObsBtn">Open Milestone Board OBS Layer →</button>
             </div>
           </div>
         </section>
+        </div>
       </div>
     </section>
 
@@ -774,92 +778,104 @@
       <div class="view-head">
         <div>
           <h1 class="view-title" data-i18n="nav.alerts">Alerts &amp; Mediashare</h1>
-          <p class="view-sub">Donation pop-ups for every platform, plus X, YouTube, TikTok and Instagram media in one live queue.</p>
+          <p class="view-sub" data-i18n="alerts.sub">Donation pop-ups for every platform, plus X, YouTube, TikTok and Instagram media in one live queue.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Alerts sections">
-          <button type="button" class="seg-btn active" data-alert-tab="queue">Live Queue</button>
-          <button type="button" class="seg-btn" data-alert-tab="popup">Alert Pop-Up</button>
-          <button type="button" class="seg-btn" data-alert-tab="media">Mediashare Rules</button>
-          <button type="button" class="seg-btn" data-alert-tab="safety">Safety Shield</button>
+          <button type="button" class="seg-btn active" data-alert-tab="queue" role="tab" aria-selected="true" tabindex="0"><span data-i18n="alerts.tabQueue">Live Queue</span><span id="alTabReviewBadge" class="pill pill-warn al-tab-badge" hidden>0</span></button>
+          <button type="button" class="seg-btn" data-alert-tab="popup" role="tab" aria-selected="false" tabindex="-1" data-i18n="alerts.tabPopup">Alert Pop-Up</button>
+          <button type="button" class="seg-btn" data-alert-tab="media" role="tab" aria-selected="false" tabindex="-1" data-i18n="alerts.tabMedia">Mediashare Rules</button>
+          <button type="button" class="seg-btn" data-alert-tab="safety" role="tab" aria-selected="false" tabindex="-1" data-i18n="alerts.tabSafety">Safety Shield</button>
         </div>
       </div>
 
       <div class="fin-scope-bar">
         <div class="btn-row">
-          <span id="alQueuePill" class="pill pill-ok">Active · 0 queued</span>
-          <span id="alYtdlpPill" class="pill" hidden>yt-dlp not installed</span>
+          <span id="alQueuePill" class="queue-quiet">Active · 0 queued</span>
+          <span id="alYtdlpPill" class="pill pill-warn" hidden>yt-dlp not installed</span>
         </div>
         <div class="btn-row">
-          <button id="alTestAlertBtn" type="button" class="btn btn-pill btn-sm">Test Alert</button>
-          <button id="alTestMediaBtn" type="button" class="btn btn-pill btn-sm">Test X Media</button>
-          <button id="alCopyObsBtn" type="button" class="btn btn-pill btn-sm">Copy OBS URL</button>
-          <button id="alOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm">OBS Studio →</button>
+          <button id="alTestAlertBtn" type="button" class="btn btn-pill btn-sm" data-i18n="alerts.testAlert">Test Alert</button>
+          <button id="alTestMediaBtn" type="button" class="btn btn-pill btn-sm" data-i18n="alerts.testMedia">Test X Media</button>
+          <button id="alCopyObsBtn" type="button" class="btn btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
+          <button id="alOpenObsBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.openObs">OBS Studio →</button>
         </div>
       </div>
 
       <!-- Tab 1: Live Queue -->
-      <div id="alertPanelQueue" class="grid-2">
+      <div id="alertPanelQueue" class="split-pane split-preview">
+        <div class="pane">
         <section id="alReviewCard" class="card al-review-card" hidden>
           <div class="card-head">
-            <h2 class="card-title">Needs Review (Hold)</h2>
+            <h2 class="card-title" data-i18n="alerts.reviewTitle">Needs Review (Hold)</h2>
             <span id="alReviewCount" class="pill pill-warn">0</span>
           </div>
           <div id="alReviewList" class="stack-sm"></div>
         </section>
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Now Playing</h2>
-            <span id="alNowState" class="pill">Idle</span>
+            <h2 class="card-title" data-i18n="alerts.nowPlaying">Now Playing</h2>
+            <span id="alNowState" class="pill" data-i18n="alerts.idle">Idle</span>
           </div>
           <div id="alNowCard" class="al-now">
-            <div class="al-now-empty">Waiting for the next donation…</div>
+            <div class="al-now-empty" data-i18n="alerts.waiting">Waiting for the next donation…</div>
           </div>
-          <div class="btn-row" style="margin-top:12px;flex-wrap:wrap;justify-content:space-between;">
-            <div class="btn-row">
-              <button id="alPauseBtn" type="button" class="btn btn-dark btn-pill btn-sm">Pause</button>
-              <button id="alStopBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Stop</button>
-              <button id="alRestartBtn" type="button" class="btn btn-pill btn-sm">Restart</button>
-              <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm">Skip</button>
-              <button id="alBlockNowBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" hidden>Block URL</button>
-              <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm">Mute</button>
-              <button id="alClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear Queue</button>
+          <div class="al-transport-bar">
+            <div class="al-transport-primary">
+              <div class="al-transport-group" role="group" aria-label="Playback transport">
+                <button id="alRestartBtn" type="button" class="btn btn-pill btn-sm" data-i18n="alerts.restart">Restart</button>
+                <button id="alPauseBtn" type="button" class="btn btn-dark btn-pill btn-sm" data-i18n="alerts.pause">Pause</button>
+                <button id="alSkipBtn" type="button" class="btn btn-pill btn-sm" data-i18n="alerts.skip">Skip</button>
+                <button id="alStopBtn" type="button" class="btn btn-pill btn-sm text-danger" data-i18n="alerts.stop">Stop</button>
+                <button id="alMuteBtn" type="button" class="btn btn-pill btn-sm" data-i18n="alerts.mute">Mute</button>
+              </div>
             </div>
-            <label class="al-vol-inline" aria-label="Live mediashare volume">
-              <span class="helper-text" style="font-weight:600;">Vol</span>
-              <input id="alVolSlider" class="mp-vol-slider" type="range" min="0" max="100" step="1" value="75" aria-label="Live mediashare volume">
-              <span id="alVolVal" class="mini-player-vol">75%</span>
-            </label>
+            <div class="al-transport-secondary">
+              <label class="al-vol-inline al-transport-vol" aria-label="Live mediashare volume">
+                <span class="helper-text font-semibold" data-i18n="alerts.vol">Vol</span>
+                <input id="alVolSlider" class="mp-vol-slider" type="range" min="0" max="100" step="1" value="75" aria-label="Live mediashare volume">
+                <span id="alVolVal" class="mini-player-vol">75%</span>
+              </label>
+              <div class="al-transport-mod">
+                <button id="alBlockNowBtn" type="button" class="btn btn-pill btn-sm text-danger" hidden data-i18n="alerts.blockUrl">Block URL</button>
+                <button id="alClearBtn" type="button" class="btn btn-pill btn-sm text-danger" data-i18n="alerts.clearQueue">Clear Queue</button>
+              </div>
+            </div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Up Next</h2>
-            <span id="alUpNextCount" class="pill pill-accent">0</span>
+            <h2 class="card-title" data-i18n="alerts.upNext">Up Next</h2>
+            <span id="alUpNextCount" class="queue-quiet">0</span>
           </div>
           <div id="alUpNextList" class="stack-sm"></div>
           <hr class="hairline">
-          <p class="section-kicker">Recent Alerts</p>
+          <p class="section-kicker" data-i18n="alerts.recent">Recent Alerts</p>
           <div id="alRecentList" class="stack-sm"></div>
         </section>
+        </div>
       </div>
 
       <!-- Tab 2: Alert Pop-Up -->
-      <div id="alertPanelPopup" hidden>
+      <div id="alertPanelPopup" class="split-pane split-preview" hidden>
+        <div class="pane">
         <section class="goal-hero" aria-label="Live alert preview">
           <div class="goal-hero-head">
             <div class="btn-row">
               <span class="goal-hero-kicker">LIVE ALERT PREVIEW</span>
               <button id="alPreviewAnimBtn" type="button" class="pill al-pill-btn">Preview In / Out Animation</button>
             </div>
-            <span id="alSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+            <span id="alSavedPill" class="pill pill-ok" hidden>Auto-saved</span>
           </div>
           <iframe id="alPreviewFrame" class="al-preview-frame" title="Alert pop-up preview" tabindex="-1"></iframe>
         </section>
-        <div class="grid-2">
+        </div>
+        <div class="pane is-inspector">
           <section class="card">
-            <div class="card-head"><h2 class="card-title">Content &amp; Filters</h2></div>
+            <div class="card-head"><h2 class="card-title" data-i18n="alerts.contentTitle">Content &amp; Filters</h2></div>
             <div class="stack-sm">
-              <label class="toggle-row"><span>Enable Alert Pop-Ups</span><input id="alEnabled" type="checkbox" data-al="enabled"></label>
+              <label class="toggle-row"><span data-i18n="alerts.enablePopups">Enable Alert Pop-Ups</span><input id="alEnabled" type="checkbox" data-al="enabled"></label>
               <div class="row-2">
                 <label class="field"><span id="alMinAmountLbl">Minimum Alert Amount</span><input id="alMinAmount" type="number" min="0" step="any" data-al="minAmount"></label>
                 <label class="field">Alert Duration (Text Only, sec)<input id="alTextDur" type="number" min="3" max="60" step="1" data-al="textOnlyDurationSec"></label>
@@ -870,12 +886,12 @@
               <p class="section-kicker">Display</p>
               <label class="toggle-row"><span>Show Platform Badge</span><input type="checkbox" data-al="showPlatformBadge"></label>
               <label class="toggle-row"><span>Show Timestamp</span><input type="checkbox" data-al="showTimestamp"></label>
-              <label class="toggle-row"><span>Show Currency Code (e.g. IDR / USD)</span><input type="checkbox" data-al="showCurrencyCode"></label>
+              <label class="toggle-row"><span data-i18n="goals.showCode">Show Currency Code (e.g. IDR / USD)</span><input type="checkbox" data-al="showCurrencyCode"></label>
               <label id="alPayoutWrap" class="toggle-row" hidden><span>Show Home / Payout Equivalent</span><input type="checkbox" data-al="showPayoutEquivalent"></label>
             </div>
           </section>
           <section class="card">
-            <div class="card-head"><h2 class="card-title">Animations, Sound &amp; Layout</h2></div>
+            <div class="card-head"><h2 class="card-title" data-i18n="alerts.animTitle">Animations, Sound &amp; Layout</h2></div>
             <div class="stack-sm">
               <div class="row-2">
                 <label class="field">Animation In
@@ -905,7 +921,7 @@
               <hr class="hairline">
               <p class="section-kicker">Notification Sound</p>
               <label class="toggle-row"><span>Play Sound</span><input type="checkbox" data-al="soundEnabled"></label>
-              <div class="btn-row" style="justify-content:space-between;width:100%;">
+              <div class="btn-row row-between-full">
                 <span id="alSoundName" class="helper-text">Built-in Chime</span>
                 <div class="btn-row">
                   <button id="alSoundUploadBtn" type="button" class="btn btn-pill btn-sm">Upload .mp3 / .wav</button>
@@ -945,43 +961,47 @@
       </div>
 
       <!-- Tab 3: Mediashare Rules -->
-      <div id="alertPanelMedia" class="stack-sm" hidden>
+      <div id="alertPanelMedia" class="view-scroll" hidden><div class="view-scroll-inner">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Mediashare Settings &amp; yt-dlp Engine</h2>
-            <span id="alMsSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+            <h2 class="card-title" data-i18n="alerts.msSettingsTitle">Mediashare Settings &amp; yt-dlp</h2>
+            <span id="alMsSavedPill" class="pill pill-ok" hidden>Auto-saved</span>
           </div>
           <div class="grid-2 al-ms-grid">
             <div class="stack-sm">
-              <label class="toggle-row"><span>Enable Mediashare</span><input type="checkbox" data-ms="enabled"></label>
-              <label class="toggle-row"><span>Play Highest Amount First</span><input type="checkbox" data-ms="playHighestFirst"></label>
-              <label class="toggle-row"><span>Block NSFW / Sensitive Media</span><input type="checkbox" data-ms="blockNsfw"></label>
-              <label class="toggle-row"><span>Show Remaining Progress Bar</span><input type="checkbox" data-ms="showMediaProgressBar"></label>
+              <label class="toggle-row"><span data-i18n="alerts.enableMs">Enable Mediashare</span><input type="checkbox" data-ms="enabled"></label>
+              <label class="toggle-row"><span data-i18n="alerts.highestFirst">Play Highest Amount First</span><input type="checkbox" data-ms="playHighestFirst"></label>
+              <label class="toggle-row"><span data-i18n="alerts.blockNsfw">Block NSFW / Sensitive Media</span><input type="checkbox" data-ms="blockNsfw"></label>
+              <label class="toggle-row"><span data-i18n="alerts.showProgBar">Show Progress Bar</span><input type="checkbox" data-ms="showMediaProgressBar"></label>
             </div>
             <div class="stack-sm">
-              <label class="field">Fallback Duration (s)<input type="number" min="3" max="30" step="1" data-ms="fallbackDurationSec"></label>
-              <p class="helper-text">Used when a link cannot be played, so the donation still shows as a clean text alert.</p>
-              <div class="check-row" style="cursor:default;">
-                <span class="check-left"><span id="alYtdlpDot" class="check-dot off"></span>TikTok &amp; IG Reels Resolver (yt-dlp)</span>
-                <button id="alYtdlpBtn" type="button" class="btn btn-primary btn-pill btn-sm">Install yt-dlp</button>
+              <label class="field"><span data-i18n="alerts.fallbackDur">Fallback Duration (s)</span><input type="number" min="3" max="30" step="1" data-ms="fallbackDurationSec" class="input-num-sm"></label>
+              <p class="helper-text" data-i18n="alerts.fallbackHelp">Used when a link cannot be played, so the donation still shows as a clean text alert.</p>
+              <div class="check-row cursor-default">
+                <span class="check-left"><span id="alYtdlpDot" class="check-dot off"></span><span data-i18n="alerts.ytdlpLabel">TikTok &amp; IG Reels Resolver (yt-dlp)</span></span>
+                <button id="alYtdlpBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="alerts.ytdlpInstall">Install yt-dlp</button>
               </div>
-              <label class="field">Test Media URL (optional)<input id="alTestUrlIn" type="url" placeholder="https://x.com/user/status/... (any X, YouTube, TikTok or IG link)"></label>
+              <p class="helper-text m-0" data-i18n="alerts.ytdlpHelp">Free helper tool for TikTok/IG videos. Until installed, those links appear as clean text alerts.</p>
+              <div class="input-action-row">
+                <label class="field"><span data-i18n="alerts.testUrlLabel">Test Media URL (optional)</span><input id="alTestUrlIn" type="url" placeholder="https://x.com/user/status/... (X, YouTube, TikTok, IG)"></label>
+                <button id="alTestUrlBtn" type="button" class="btn btn-pill btn-sm h-control" data-i18n="alerts.testUrlBtn">Test URL</button>
+              </div>
             </div>
           </div>
         </section>
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Sources &amp; Duration Pricing</h2>
+            <h2 class="card-title" data-i18n="alerts.pricingTitle">Sources &amp; Duration Pricing</h2>
             <span id="alPriceCurPill" class="pill">USD</span>
           </div>
           <div class="al-src-wrap">
             <table class="data-table al-src-table">
               <thead>
-                <tr><th scope="col">Source</th><th scope="col">On</th><th scope="col">Min Amount</th><th scope="col">Price / sec</th><th scope="col">Max Video (s)</th><th scope="col">Image (s)</th><th scope="col">Volume %</th></tr>
+                <tr><th scope="col" data-i18n="alerts.colSource">Source</th><th scope="col" data-i18n="alerts.colOn">On</th><th scope="col" data-i18n="alerts.colMin">Min Amount</th><th scope="col" data-i18n="alerts.colPriceSec">Price / sec</th><th scope="col" title="Range: 1 to 600 seconds" data-i18n="alerts.colMaxVideo">Max Video (s)</th><th scope="col" title="Range: 3 to 60 seconds" data-i18n="alerts.colImage">Image (s)</th><th scope="col" data-i18n="alerts.colVol">Volume %</th></tr>
               </thead>
               <tbody>
                 <tr data-src="x">
-                  <th scope="row"><strong>X (Twitter) Video &amp; Photos</strong><span class="al-src-note">Multi-photo posts auto-transition smoothly</span></th>
+                  <th scope="row"><strong>X (Twitter) Video &amp; Photos</strong><span class="al-src-note" data-i18n="alerts.srcXNote">Multi-photo posts auto-transition smoothly</span></th>
                   <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable X (Twitter) Video &amp; Photos"></label></td>
                   <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="X (Twitter) Video &amp; Photos minimum amount"></td>
                   <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="X (Twitter) Video &amp; Photos price per second"></td>
@@ -999,7 +1019,7 @@
                   <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="YouTube &amp; Shorts volume percent"></td>
                 </tr>
                 <tr data-src="tiktok">
-                  <th scope="row"><strong>TikTok</strong><span class="al-src-note">Needs yt-dlp</span></th>
+                  <th scope="row"><strong>TikTok</strong><span class="al-src-note" data-i18n="alerts.srcNeedsYtdlp">Needs yt-dlp</span></th>
                   <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable TikTok"></label></td>
                   <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="TikTok minimum amount"></td>
                   <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="TikTok price per second"></td>
@@ -1008,7 +1028,7 @@
                   <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="TikTok volume percent"></td>
                 </tr>
                 <tr data-src="instagram">
-                  <th scope="row"><strong>Instagram Reels</strong><span class="al-src-note">Needs yt-dlp</span></th>
+                  <th scope="row"><strong>Instagram Reels</strong><span class="al-src-note" data-i18n="alerts.srcNeedsYtdlp">Needs yt-dlp</span></th>
                   <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable Instagram Reels"></label></td>
                   <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="Instagram Reels minimum amount"></td>
                   <td><input type="number" min="0" step="any" data-src-field="pricePerSecond" aria-label="Instagram Reels price per second"></td>
@@ -1017,7 +1037,7 @@
                   <td><input type="number" min="0" max="100" step="1" data-src-field="volume" aria-label="Instagram Reels volume percent"></td>
                 </tr>
                 <tr data-src="image">
-                  <th scope="row"><strong>Direct Image / GIF</strong><span class="al-src-note">HTTPS links only</span></th>
+                  <th scope="row"><strong>Direct Image / GIF</strong><span class="al-src-note" data-i18n="alerts.srcHttpsOnly">HTTPS links only</span></th>
                   <td><label class="al-switch"><input type="checkbox" data-src-field="enabled" aria-label="Enable Direct Image / GIF"></label></td>
                   <td><input type="number" min="0" step="any" data-src-field="minAmount" aria-label="Direct Image / GIF minimum amount"></td>
                   <td class="al-na">-</td><td class="al-na">-</td>
@@ -1027,23 +1047,26 @@
               </tbody>
             </table>
           </div>
-          <p class="helper-text" style="margin-top:8px;">Video length = amount ÷ price per second, clamped to the max and to the real clip length (price 0 = always max). Photos and GIFs always use their fixed duration. Below the minimum, the donation plays as a normal text alert.</p>
+          <p class="helper-text mt-2" data-i18n="alerts.formulaHelp">Video length = amount / price per second, clamped to max and real clip length (price 0 = always max). Photos and GIFs use fixed duration. Below minimum plays as a text alert.</p>
         </section>
       </div>
 
+      </div>
+
       <!-- Tab 4: Safety Shield -->
-      <div id="alertPanelSafety" class="grid-2" hidden>
+      <div id="alertPanelSafety" class="split-pane" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">Hold Mode &amp; Blocklist Shield</h2>
-            <span id="sfSavedPill" class="pill pill-ok">Auto-saved ✓</span>
+            <h2 class="card-title" data-i18n="safety.holdBlockTitle">Hold Mode &amp; Blocklist</h2>
+            <span id="sfSavedPill" class="pill pill-ok" hidden>Auto-saved</span>
           </div>
           <div class="stack-sm">
-            <label class="field">Hold Before Live
+            <label class="field"><span data-i18n="safety.holdLabel">Hold Before Live</span>
               <select id="sfHoldMode" data-sf="holdMode">
-                <option value="off">Off (Auto-Play Immediately)</option>
-                <option value="all">Hold All Mediashare for Review</option>
-                <option value="sources">Hold Selected Sources Only</option>
+                <option value="off" data-i18n="safety.holdOff">Off (Auto-Play Immediately)</option>
+                <option value="all" data-i18n="safety.holdAll">Hold All Mediashare for Review</option>
+                <option value="sources" data-i18n="safety.holdSources">Hold Selected Sources Only</option>
               </select>
             </label>
             <div id="sfHoldSourcesWrap" class="sf-src-row" hidden>
@@ -1053,37 +1076,41 @@
               <label class="toggle-row"><span>Instagram Reels</span><input type="checkbox" data-sf-src="instagram"></label>
               <label class="toggle-row"><span>Direct Image / GIF</span><input type="checkbox" data-sf-src="image"></label>
             </div>
-            <p class="helper-text">Held media stays blurred and muted in Live Queue and OBS Dock until you click Approve, Text Only, or Block URL.</p>
+            <p class="helper-text" data-i18n="safety.holdHelp">Held media stays blurred and muted in Live Queue and OBS Dock until you click Approve, Text Only, or Block URL.</p>
+            <div id="sfQueueHintWrap" class="sf-queue-link" hidden>
+              <button id="sfOpenQueueBtn" type="button" class="btn btn-link btn-sm" data-i18n="safety.reviewInQueue">Review held items in Live Queue →</button>
+            </div>
             <hr class="hairline">
-            <label class="toggle-row"><span>Enable Blocklist Shield</span><input type="checkbox" data-sf="blocklistEnabled"></label>
-            <div class="row-2" style="align-items:end;">
-              <label class="field">Community Blocklist Feed URL (Optional JSON)
+            <label class="toggle-row"><span data-i18n="safety.enableBlocklist">Enable Blocklist</span><input type="checkbox" data-sf="blocklistEnabled"></label>
+            <div class="input-action-row">
+              <label class="field"><span data-i18n="safety.feedUrlLbl">Community Blocklist Feed URL (Optional)</span>
                 <input id="sfFeedUrlIn" type="url" data-sf="communityFeedUrl" placeholder="https://example.com/blocklist.json">
               </label>
-              <button id="sfSyncBtn" type="button" class="btn btn-pill btn-sm">Sync Now</button>
+              <button id="sfSyncBtn" type="button" class="btn btn-pill btn-sm h-control" data-i18n="safety.syncNow">Sync Now</button>
             </div>
             <p id="sfSyncMeta" class="helper-text">0 community entries synced.</p>
-            <div class="row-2" style="align-items:end;">
-              <label class="field">Add URL to Local Blocklist
-                <input id="sfBlockUrlIn" type="url" placeholder="https://x.com/user/status/... or YouTube/TikTok link">
+            <div class="input-action-row">
+              <label class="field"><span data-i18n="safety.addLocalLbl">Add URL to Local Blocklist</span>
+                <input id="sfBlockUrlIn" type="url" placeholder="https://x.com/user/status/... or YouTube/TikTok link" data-i18n-ph="safety.addLocalPh">
               </label>
-              <button id="sfBlockAddBtn" type="button" class="btn btn-pill btn-sm">Block URL</button>
+              <button id="sfBlockAddBtn" type="button" class="btn btn-pill btn-sm h-control" data-i18n="alerts.blockUrl">Block URL</button>
             </div>
             <div id="sfBlockList" class="sf-block-list stack-sm"></div>
           </div>
         </section>
-
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">AI Pre-Screen (BYOK)</h2>
+            <h2 class="card-title" data-i18n="safety.aiTitle">AI Pre-Screen (Your API Key)</h2>
             <div class="segmented" role="tablist" aria-label="AI safety mode">
-              <button type="button" class="seg-btn active" data-sf-mode="simple">Simple</button>
-              <button type="button" class="seg-btn" data-sf-mode="advanced">Advanced</button>
+              <button type="button" class="seg-btn active" data-sf-mode="simple" role="tab" aria-selected="true" tabindex="0" data-i18n="safety.modeSimple">Simple</button>
+              <button type="button" class="seg-btn" data-sf-mode="advanced" role="tab" aria-selected="false" tabindex="-1" data-i18n="safety.modeAdvanced">Advanced</button>
             </div>
           </div>
           <div class="stack-sm">
-            <label class="toggle-row"><span>Enable AI Pre-Screen</span><input type="checkbox" data-sf="aiEnabled"></label>
-            <label class="field">Provider Preset
+            <label class="toggle-row"><span data-i18n="safety.enableAi">Enable AI Pre-Screen</span><input type="checkbox" data-sf="aiEnabled"></label>
+            <label class="field"><span data-i18n="safety.provider">Provider Preset</span>
               <select id="sfAiPreset" data-sf="aiPreset">
                 <option value="openrouter">OpenRouter (Muse Ember 1.1)</option>
                 <option value="gemini">Google Gemini (2.5 Flash-Lite)</option>
@@ -1091,48 +1118,49 @@
                 <option value="custom">Custom OpenAI-Compatible Endpoint</option>
               </select>
             </label>
-            <label class="field">API Key (Stored Locally Only, Never Exported)
-              <input id="sfApiKeyIn" type="password" autocomplete="off" placeholder="Paste your OpenRouter, Gemini, or OpenAI API key">
+            <label class="field"><span data-i18n="safety.apiKeyLbl">API Key (Stored Locally Only, Never Exported)</span>
+              <input id="sfApiKeyIn" type="password" autocomplete="off" placeholder="Paste your OpenRouter, Gemini, or OpenAI API key" data-i18n-ph="safety.apiKeyPh">
             </label>
-            <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;">
+            <div class="btn-row row-between-wrap">
               <div class="btn-row">
-                <button id="sfApiKeySaveBtn" type="button" class="btn btn-primary btn-pill btn-sm">Save Key</button>
-                <button id="sfApiKeyClearBtn" type="button" class="btn btn-pill btn-sm">Clear</button>
-                <button id="sfTestAiBtn" type="button" class="btn btn-pill btn-sm">Test AI</button>
+                <button id="sfApiKeySaveBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="safety.saveKey">Save Key</button>
+                <button id="sfApiKeyClearBtn" type="button" class="btn btn-pill btn-sm" data-i18n="common.clear">Clear</button>
+                <button id="sfTestAiBtn" type="button" class="btn btn-pill btn-sm" data-i18n="safety.testAi">Test AI</button>
               </div>
-              <span id="sfApiKeyStatus" class="pill">No key saved</span>
+              <span id="sfApiKeyStatus" class="pill" data-i18n="safety.noKey">No key saved</span>
             </div>
             <div id="sfAdvWrap" class="stack-sm" hidden>
-              <label class="field">OpenAI-Compatible Base URL
+              <label class="field"><span data-i18n="safety.baseUrlLbl">OpenAI-Compatible Base URL</span>
                 <input id="sfAiBaseUrl" type="url" data-sf="aiBaseUrl" placeholder="https://openrouter.ai/api/v1">
               </label>
-              <label class="field">Vision Model ID
+              <label class="field"><span data-i18n="safety.modelIdLbl">Vision Model ID</span>
                 <input id="sfAiModel" type="text" data-sf="aiModel" placeholder="meta/muse-ember-1.1">
               </label>
             </div>
             <div class="row-3">
-              <label class="field">Sensitivity
+              <label class="field"><span data-i18n="safety.sensitivity">Sensitivity</span>
                 <select data-sf="aiSensitivity">
-                  <option value="balanced">Balanced</option>
-                  <option value="strict">Strict</option>
+                  <option value="balanced" data-i18n="safety.sensBalanced">Balanced</option>
+                  <option value="strict" data-i18n="safety.sensStrict">Strict</option>
                 </select>
               </label>
-              <label class="field">When Flagged
+              <label class="field"><span data-i18n="safety.whenFlagged">When Flagged</span>
                 <select data-sf="aiOnFlag">
-                  <option value="hold">Hold for Review</option>
-                  <option value="block">Block to Text Only</option>
+                  <option value="hold" data-i18n="safety.actHold">Hold for Review</option>
+                  <option value="block" data-i18n="safety.actBlockText">Block to Text Only</option>
                 </select>
               </label>
-              <label class="field">On AI Error
+              <label class="field"><span data-i18n="safety.onAiError">On AI Error</span>
                 <select data-sf="aiOnError">
-                  <option value="hold">Hold for Review</option>
-                  <option value="allow">Allow Playback</option>
+                  <option value="hold" data-i18n="safety.actHold">Hold for Review</option>
+                  <option value="allow" data-i18n="safety.actAllow">Allow Playback</option>
                 </select>
               </label>
             </div>
-            <p class="helper-text">AI vision inspects thumbnails, images, video frames (when ffmpeg is available), and captions. It does not listen to spoken audio, so combine with Hold Mode or Moderator Review for maximum safety.</p>
+            <p class="helper-text" data-i18n="safety.aiDisclaimer">AI vision inspects thumbnails, images, video frames (when ffmpeg is available), and captions. It does not listen to spoken audio, so combine with Hold Mode or Moderator Review for maximum safety.</p>
           </div>
         </section>
+        </div>
       </div>
     </section>
 
@@ -1151,7 +1179,8 @@
 
       <div id="donoYtAlert" class="yt-alert-banner" hidden></div>
 
-      <div class="grid-donations">
+      <div class="split-pane split-form">
+        <div class="pane is-inspector">
         <section class="card" aria-labelledby="recDonoTitle">
           <div class="card-head">
             <h2 id="recDonoTitle" class="card-title" data-i18n="dono.record">Record Donation</h2>
@@ -1164,6 +1193,7 @@
             <label class="field"><span data-i18n="dono.source">Platform &amp; Type</span>
               <select id="donoSource">
                 <optgroup label="Tips &amp; Super Chat">
+                  <option value="Manual" selected>Manual Cash / Transfer</option>
                   <option value="SuperChat">YouTube Super Chat</option>
                   <option value="streamlabs">Streamlabs Tip</option>
                   <option value="streamelements">StreamElements Tip</option>
@@ -1175,7 +1205,6 @@
                   <option value="chzzk">Naver Chzzk (Cheese)</option>
                   <option value="livepix">LivePix</option>
                   <option value="doneru">Doneru / OFUSE</option>
-                  <option value="Manual">Manual Cash / Transfer</option>
                 </optgroup>
                 <optgroup label="YouTube Membership &amp; Gifts">
                   <option value="yt_member">YouTube Membership (Individual)</option>
@@ -1213,9 +1242,14 @@
               <input id="donoMessage" type="text" placeholder="Keep it going!" maxlength="500">
             </label>
             <button id="donoSubmitBtn" type="button" class="btn btn-primary btn-pill btn-full" data-i18n="dono.submit">Add Donation &amp; Credit Time</button>
+            <div class="dono-mode-hint">
+              <span id="donoModeHintText">Manual tip · 0% platform cut</span>
+              <button id="donoModeRulesLink" type="button" class="btn btn-link btn-sm">Rules →</button>
+            </div>
           </div>
         </section>
-
+        </div>
+        <div class="pane">
         <section class="card" aria-labelledby="histTitle">
           <div class="card-head">
             <h2 id="histTitle" class="card-title" data-i18n="dono.history">Donation History</h2>
@@ -1224,7 +1258,7 @@
               <button id="donoRefreshBtn" type="button" class="btn btn-sm" data-i18n="common.refresh">Refresh</button>
             </div>
           </div>
-          <div class="row-2" style="margin-bottom:10px;">
+          <div class="row-2 mb-25">
             <label class="field"><span data-i18n="common.search">Search</span>
               <input id="donoSearch" type="search" placeholder="Donor, platform, currency…">
             </label>
@@ -1236,8 +1270,8 @@
               </select>
             </label>
           </div>
-          <div id="donoBulkBar" class="fin-scope-bar" style="padding:7px 11px;margin-bottom:8px;" hidden>
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;">
+          <div id="donoBulkBar" class="fin-scope-bar card-pad-tight" hidden>
+            <label class="check-inline-bold">
               <input id="donoSelectAll" type="checkbox"> <span id="donoSelCount">0 selected</span>
             </label>
             <div class="btn-row">
@@ -1252,6 +1286,7 @@
             </table>
           </div>
         </section>
+        </div>
       </div>
     </section>
 
@@ -1263,15 +1298,15 @@
           <p class="view-sub" data-i18n="fin.sub">Gross revenue, itemized platform deductions, net take-home, archived cycles, and multi-format reports.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Finance views">
-          <button id="finTabOv" type="button" class="seg-btn active" data-fin-tab="overview" data-i18n="fin.tabOverview">Overview</button>
-          <button id="finTabLd" type="button" class="seg-btn" data-fin-tab="ledger" data-i18n="fin.tabLedger">Ledger</button>
-          <button id="finTabSe" type="button" class="seg-btn" data-fin-tab="sessions" data-i18n="fin.tabSessions">Sessions</button>
-          <button id="finTabFe" type="button" class="seg-btn" data-fin-tab="fees" data-i18n="fin.tabFees">Fee Rules</button>
+          <button id="finTabOv" type="button" class="seg-btn active" data-fin-tab="overview" data-i18n="fin.tabOverview" role="tab" aria-selected="true" tabindex="0">Overview</button>
+          <button id="finTabLd" type="button" class="seg-btn" data-fin-tab="ledger" data-i18n="fin.tabLedger" role="tab" aria-selected="false" tabindex="-1">Ledger</button>
+          <button id="finTabSe" type="button" class="seg-btn" data-fin-tab="sessions" data-i18n="fin.tabSessions" role="tab" aria-selected="false" tabindex="-1">Sessions</button>
+          <button id="finTabFe" type="button" class="seg-btn" data-fin-tab="fees" data-i18n="fin.tabFees" role="tab" aria-selected="false" tabindex="-1">Fee Rules</button>
         </div>
       </div>
 
       <!-- Finance Overview -->
-      <div id="finPanelOverview">
+      <div id="finPanelOverview" class="view-scroll"><div class="view-scroll-inner">
         <div class="fin-scope-bar">
           <div class="btn-row">
             <select id="finScopeSel" class="scope-pill-select" aria-label="Session scope"></select>
@@ -1279,8 +1314,8 @@
           </div>
           <div class="btn-row">
             <div id="finPayoutToggle" class="segmented" role="radiogroup" aria-label="Display currency" hidden>
-              <button id="finCurModeBase" type="button" class="seg-btn active" data-fin-cur-mode="base">USD</button>
-              <button id="finCurModePayout" type="button" class="seg-btn" data-fin-cur-mode="payout">IDR</button>
+              <button id="finCurModeBase" type="button" class="seg-btn active" data-fin-cur-mode="base" aria-pressed="true">USD</button>
+              <button id="finCurModePayout" type="button" class="seg-btn" data-fin-cur-mode="payout" aria-pressed="false">IDR</button>
             </div>
             <button id="finNewSessBtn" type="button" class="btn btn-pill btn-sm" data-i18n="fin.newSession">New Session (0)</button>
             <button id="finExportBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="fin.exportReport">Export Report</button>
@@ -1295,7 +1330,7 @@
         <div class="grid-finance-ov">
           <section class="card" aria-labelledby="finChanTitle">
             <div class="card-head"><h2 id="finChanTitle" class="card-title" data-i18n="fin.breakdown">Platform &amp; Deduction Breakdown</h2></div>
-            <div class="table-scroll" style="max-height:260px;">
+            <div class="table-scroll scroll-y-260">
               <table class="data-table">
                 <thead><tr><th>Platform</th><th class="num">Tx</th><th class="num">Gross</th><th class="num">Deductions</th><th class="num">Net</th></tr></thead>
                 <tbody id="finChanBody"></tbody>
@@ -1303,15 +1338,16 @@
             </div>
           </section>
           <section class="card" aria-labelledby="finDetTitle">
-            <div class="card-head"><h2 id="finDetTitle" class="card-title" data-i18n="fin.details">Deduction Details</h2><span id="finCutBadge" class="pill pill-accent">0%</span></div>
-            <div class="fin-split-bar"><span id="finBarNet" style="background:var(--accent);width:100%"></span><span id="finBarPlat" style="background:var(--danger);width:0%"></span><span id="finBarPay" style="background:var(--warn);width:0%"></span><span id="finBarTax" style="background:var(--meta);width:0%"></span></div>
-            <div class="fin-deduct-row"><span>Platform Cuts</span><span id="finBrkPlat" class="text-neg" style="font-family:var(--font-mono);">-$0</span></div>
-            <div class="fin-deduct-row"><span>Payment % Fees</span><span id="finBrkPay" class="text-neg" style="font-family:var(--font-mono);">-$0</span></div>
-            <div class="fin-deduct-row"><span>Fixed Gateway Fees</span><span id="finBrkFix" class="text-neg" style="font-family:var(--font-mono);">-$0</span></div>
-            <div class="fin-deduct-row"><span>Tax Reserve</span><span id="finBrkTax" class="text-neg" style="font-family:var(--font-mono);">-$0</span></div>
-            <div class="fin-deduct-row is-tot"><span>Net Take-Home</span><span id="finBrkNet" style="font-family:var(--font-mono);">$0</span></div>
+            <div class="card-head"><h2 id="finDetTitle" class="card-title" data-i18n="fin.details">Deduction Details</h2><span id="finCutBadge" class="pill" hidden>0%</span></div>
+            <div class="fin-split-bar"><span id="finBarNet" class="bar-fill-accent"></span><span id="finBarPlat" class="bar-fill-danger"></span><span id="finBarPay" class="bar-fill-warn"></span><span id="finBarTax" class="bar-fill-meta"></span></div>
+            <div class="fin-deduct-row"><span><span class="fin-leg-dot is-plat" aria-hidden="true"></span>Platform Cuts</span><span id="finBrkPlat" class="text-neg font-mono">-$0</span></div>
+            <div class="fin-deduct-row"><span><span class="fin-leg-dot is-pay" aria-hidden="true"></span>Payment % Fees</span><span id="finBrkPay" class="text-neg font-mono">-$0</span></div>
+            <div class="fin-deduct-row"><span><span class="fin-leg-dot is-pay" aria-hidden="true"></span>Fixed Gateway Fees</span><span id="finBrkFix" class="text-neg font-mono">-$0</span></div>
+            <div class="fin-deduct-row"><span><span class="fin-leg-dot is-tax" aria-hidden="true"></span>Tax Reserve</span><span id="finBrkTax" class="text-neg font-mono">-$0</span></div>
+            <div class="fin-deduct-row is-tot"><span><span class="fin-leg-dot is-net" aria-hidden="true"></span>Net Take-Home</span><span id="finBrkNet" class="font-mono">$0</span></div>
             <hr class="hairline">
-            <div class="btn-row">
+            <span class="fin-export-label">Quick Export</span>
+            <div class="btn-row fin-export-row">
               <button type="button" class="btn btn-sm" data-quick-exp="xlsx">Excel (.xlsx)</button>
               <button type="button" class="btn btn-sm" data-quick-exp="csv">CSV</button>
               <button type="button" class="btn btn-sm" data-quick-exp="json">JSON</button>
@@ -1320,10 +1356,10 @@
             </div>
           </section>
         </div>
-      </div>
+      </div></div>
 
       <!-- Finance Ledger -->
-      <div id="finPanelLedger" hidden>
+      <div id="finPanelLedger" class="view-scroll" hidden><div class="view-scroll-inner">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title" data-i18n="fin.ledgerTitle">Transaction Ledger &amp; Audit Search</h2>
@@ -1343,9 +1379,9 @@
             <label class="field">To Date &amp; Time<input id="finToDt" type="datetime-local"></label>
             <label class="field">Min Gross<input id="finMinGross" type="number" min="0" step="any" placeholder="0"></label>
             <label class="field">Sort<select id="finSort"><option value="latest">Latest</option><option value="oldest">Oldest</option><option value="gross_desc">Highest Gross</option><option value="net_desc">Highest Net</option><option value="fee_desc">Highest Deduction</option></select></label>
-            <label style="display:inline-flex;align-items:center;gap:6px;height:37px;font-size:12px;"><input id="finIncDel" type="checkbox"> Include removed</label>
+            <label class="check-inline-h"><input id="finIncDel" type="checkbox"> Include removed</label>
           </div>
-          <div id="finLdSum" class="mono-box" style="margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;"></div>
+          <div id="finLdSum" class="mono-box row-between-gap mb-2"></div>
           <div class="table-scroll">
             <table class="data-table">
               <thead><tr><th>Date &amp; Time</th><th>Donor &amp; Event ID</th><th>Platform</th><th class="num">Gross</th><th class="num">Deductions</th><th class="num">Net</th><th class="num">Detail</th></tr></thead>
@@ -1353,40 +1389,44 @@
             </table>
           </div>
         </section>
-      </div>
+      </div></div>
 
       <!-- Finance Sessions -->
-      <div id="finPanelSessions" class="grid-finance-ov" hidden>
+      <div id="finPanelSessions" class="split-pane" hidden><div class="pane">
         <section class="card">
           <div class="card-head"><h2 class="card-title" data-i18n="fin.sessionsTitle">Revenue Sessions Archive</h2><span id="finSessCount" class="card-caption">1 session</span></div>
-          <div id="finSessList" class="stack-sm" style="max-height:380px;overflow-y:auto;"></div>
-        </section>
+          <div id="finSessList" class="stack-sm"></div>
+        </section></div><div class="pane is-inspector">
         <section class="card">
-          <div class="card-head"><h2 class="card-title" data-i18n="fin.startCycle">Start New Revenue Cycle</h2></div>
+          <div class="card-head"><h2 class="card-title" data-i18n="fin.startCycle">Start New Revenue Session</h2></div>
           <div class="stack-sm">
             <p class="helper-text">Starts fresh revenue tracking from 0 while preserving 100% of archived sessions and transactions permanently.</p>
             <label class="field">Archive Current As<input id="finCloseLbl" type="text" placeholder="Keep current label" maxlength="80"></label>
-            <label class="field">New Cycle Label<input id="finNextLbl" type="text" placeholder="e.g. Subathon Day 2" maxlength="80"></label>
+            <label class="field"><span data-i18n="fin.newSessionLbl">New Session Label</span><input id="finNextLbl" type="text" placeholder="e.g. Subathon Day 2" maxlength="80"></label>
             <label class="field">Notes<input id="finNextNotes" type="text" placeholder="Optional notes" maxlength="240"></label>
-            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;"><input id="finAlsoAdded" type="checkbox"> Also reset Timer "Total Added" to 0h 0m</label>
+            <label class="toggle-row"><span data-i18n="fin.alsoResetAdded">Also reset Timer "Total Added" to 0h 0m</span><input id="finAlsoAdded" type="checkbox"></label>
             <button id="finStartCycleBtn" type="button" class="btn btn-primary btn-pill btn-full">Start New Session (0)</button>
           </div>
-        </section>
+        </section></div>
       </div>
 
       <!-- Finance Fee Rules -->
-      <div id="finPanelFees" class="grid-finance-ov" hidden>
+      <div id="finPanelFees" class="split-pane" hidden><div class="pane">
         <section class="card">
-          <div class="card-head"><h2 class="card-title" data-i18n="fin.feeRulesTitle">Platform Cut &amp; Processing Fees</h2><span class="card-caption">Timer always uses 100% Gross</span></div>
-          <div class="fee-matrix-row" style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);"><span>Platform</span><span>Platform %</span><span>Pay %</span><span>Fixed</span></div>
-          <div id="finFeeMatrix" style="max-height:330px;overflow-y:auto;"></div>
-          <hr class="hairline">
-          <div class="btn-row" style="justify-content:space-between;width:100%;">
-            <button id="finRecalcBtn" type="button" class="btn btn-pill btn-sm">Recalculate Active Session</button>
-            <button id="finSaveFeesBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button>
+          <div class="card-head">
+            <div>
+              <h2 class="card-title" data-i18n="fin.feeRulesTitle">Platform Cut &amp; Processing Fees</h2>
+              <span class="card-caption">Timer always uses 100% Gross</span>
+            </div>
+            <div class="btn-row">
+              <button id="finRecalcBtn" type="button" class="btn btn-pill btn-sm">Recalculate</button>
+              <button id="finSaveFeesBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button>
+            </div>
           </div>
+          <div class="fee-matrix-row label-kicker-xs"><span>Platform</span><span>Platform %</span><span>Pay %</span><span>Fixed</span></div>
+          <div id="finFeeMatrix"></div>
         </section>
-        <section class="card">
+        </div><div class="pane is-inspector"><section class="card">
           <div class="card-head"><h2 class="card-title" data-i18n="fin.taxSimTitle">Tax Reserve &amp; Live Formula</h2></div>
           <div class="stack-sm">
             <div class="row-2">
@@ -1399,9 +1439,9 @@
               <label class="field">Platform<select id="finSimChan"></select></label>
               <label class="field">Sample Gross<input id="finSimAmt" type="number" min="1" step="any" value="100"></label>
             </div>
-            <div id="finFormulaBox" class="mono-box"></div>
+            <div id="finFormulaBox" class="mono-box formula-box"></div>
           </div>
-        </section>
+        </section></div>
       </div>
     </section>
 
@@ -1410,53 +1450,58 @@
       <div class="view-head">
         <div>
           <h1 class="view-title" data-i18n="nav.overlay">OBS Studio</h1>
-          <p class="view-sub">Modular zero-flash Browser Sources for Timer, Donation Goal, Milestone Board, and native OBS Control Dock.</p>
+          <p class="view-sub" data-i18n="obs.hubSub">Modular zero-flash Browser Sources for Timer, Goal, Milestones, Alerts, Clock, and OBS Dock.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="OBS Studio widgets">
-          <button type="button" class="seg-btn active" data-obs-tab="timer">Timer Overlay <span id="obsDotTimer" class="obs-live-dot" hidden></span></button>
-          <button type="button" class="seg-btn" data-obs-tab="goal">Donation Goal <span id="obsDotGoal" class="obs-live-dot" hidden></span></button>
-          <button type="button" class="seg-btn" data-obs-tab="milestones">Milestone Board <span id="obsDotMilestones" class="obs-live-dot" hidden></span></button>
-          <button type="button" class="seg-btn" data-obs-tab="alerts">Alerts &amp; Media <span id="obsDotAlerts" class="obs-live-dot" hidden></span></button>
-          <button type="button" class="seg-btn" data-obs-tab="dock">OBS Control Dock <span id="obsDotDock" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn active" data-obs-tab="timer" role="tab" aria-selected="true" tabindex="0"><span data-i18n="obs.tabTimer">Timer</span> <span id="obsDotTimer" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="goal" role="tab" aria-selected="false" tabindex="-1"><span data-i18n="obs.tabGoal">Goal Bar</span> <span id="obsDotGoal" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="milestones" role="tab" aria-selected="false" tabindex="-1"><span data-i18n="obs.tabMilestones">Milestones</span> <span id="obsDotMilestones" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="alerts" role="tab" aria-selected="false" tabindex="-1"><span data-i18n="obs.tabAlerts">Alerts</span> <span id="obsDotAlerts" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="clock" role="tab" aria-selected="false" tabindex="-1"><span data-i18n="obs.tabClock">Clock</span> <span id="obsDotClock" class="obs-live-dot" hidden></span></button>
+          <button type="button" class="seg-btn" data-obs-tab="dock" role="tab" aria-selected="false" tabindex="-1"><span data-i18n="obs.tabDock">OBS Dock</span> <span id="obsDotDock" class="obs-live-dot" hidden></span></button>
         </div>
       </div>
 
       <!-- OBS Panel 1: Timer Overlay -->
-      <div id="obsPanelTimer" class="grid-2">
+      <div id="obsPanelTimer" class="split-pane split-preview">
+        <div class="pane">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title" data-i18n="obs.preview">Live Preview</h2>
             <div class="btn-row">
-              <span id="ovSaveStatus" class="pill pill-ok" hidden>Saved ✓</span>
-              <span id="obsConnBadge" class="pill">0 sources</span>
+              <span id="ovSaveStatus" class="pill pill-ok" hidden>Saved</span>
+              <span id="obsConnBadge" class="pill pill-ok" hidden>0 sources</span>
+              <button id="obsRushBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.toggleRush" title="Highlights the Timer overlay with a Rush banner">Toggle Rush</button>
             </div>
           </div>
           <div id="obsStage" class="obs-stage" data-bg="dark">
             <div id="obsPreviewCard" class="obs-card-preview">
-              <div id="obsPrevRush" class="pill pill-warn" style="margin-bottom:4px;" hidden>BILLING RUSH LV.1</div>
-              <div id="obsPrevLbl" style="font-size:11px;font-weight:700;letter-spacing:0.1em;color:#2997ff;">STREAM TIMER</div>
-              <div id="obsPrevClock" style="font-family:var(--font-mono);font-size:34px;font-weight:700;">00:00:00</div>
-              <div id="obsPrevTot" style="font-size:11px;opacity:0.75;margin-top:4px;">TOTAL ADDED · 0h 0m</div>
+              <div id="obsPrevRush" class="pill pill-warn mb-1" hidden>BILLING RUSH LV.1</div>
+              <div id="obsPrevLbl" class="hero-kicker-blue">STREAM TIMER</div>
+              <div id="obsPrevClock" class="hero-clock-big">00:00:00</div>
+              <div id="obsPrevTot" class="hero-note-dim">TOTAL ADDED · 0h 0m</div>
             </div>
           </div>
-          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
-            <p class="section-kicker" style="margin:0;" data-i18n="obs.urlTitle">Browser Source URL</p>
-            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>420 × 180 px</strong></span>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0" data-i18n="obs.urlTitle">Browser Source URL</p>
+            <span class="helper-text text-xs">Recommended: <strong>420 × 180 px</strong></span>
           </div>
-          <div id="obsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
-            <button id="obsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.copy">Copy</button>
-            <button id="obsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
-            <button id="obsRushBtn" type="button" class="btn btn-pill btn-sm">Toggle Rush</button>
-            <button id="ovSaveBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.save">Save Overlay Style</button>
+          <div id="obsUrlBox" class="mono-box is-url mb-2"></div>
+          <p class="url-trust-hint">Full private URL is copied automatically. Keep hidden while streaming.</p>
+          <div class="btn-row mb-3">
+            <button id="obsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
+            <button id="obsRevealBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.dockReveal">Show Full URL</button>
+            <button id="ovSaveBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.save" hidden>Save Overlay Style</button>
           </div>
           <div class="obs-howto-box">
             <strong>How to add in OBS Studio:</strong>
             <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong>.</div>
-            <div>2. Paste the URL above and set Width <code>420</code>, Height <code>180</code> (or full canvas <code>1920 × 1080</code>).</div>
+            <div>2. Paste URL, set <code>420×180</code> (or <code class="nowrap">1920×1080</code> for Position).</div>
             <div>3. Click <strong>OK</strong>. Transparency, position, and live style updates sync automatically.</div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head"><h2 class="card-title">Appearance &amp; Layout</h2></div>
           <div class="stack-sm">
@@ -1478,28 +1523,30 @@
             </div>
           </div>
         </section>
+        </div>
       </div>
 
       <!-- OBS Panel 2: Donation Goal Bar Overlay -->
-      <div id="obsPanelGoal" class="grid-2" hidden>
+      <div id="obsPanelGoal" class="split-pane split-preview" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Donation Goal Bar Preview</h2>
             <div class="btn-row">
-              <select id="obsGoalSelect" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Goal for Bar Overlay"></select>
+              <select id="obsGoalSelect" class="scope-pill-select input-compact" aria-label="Goal for Bar Overlay"></select>
               <button type="button" class="btn btn-link btn-sm" data-goto="goals">Edit Goal →</button>
             </div>
           </div>
           <div id="obsGoalStage" class="obs-stage" data-bg="transparent">
-            <div id="obsGoalPreview" style="width:100%;max-width:460px;"></div>
+            <div id="obsGoalPreview" class="w-full-460"></div>
           </div>
-          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
-            <p class="section-kicker" style="margin:0;">Browser Source URL (Goal Bar)</p>
-            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>600 × 120 px</strong></span>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0">Browser Source URL (Goal Bar)</p>
+            <span class="helper-text text-xs">Recommended: <strong>600 × 120 px</strong></span>
           </div>
-          <div id="obsGoalUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
-            <button id="obsGoalCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Goal URL</button>
+          <div id="obsGoalUrlBox" class="mono-box is-url mb-2"></div>
+          <div class="btn-row mb-3">
+            <button id="obsGoalCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
             <button id="obsGoalRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
           </div>
           <div class="obs-howto-box">
@@ -1509,10 +1556,11 @@
             <div>3. Click <strong>OK</strong>. Progress animates live with zero flash on refresh.</div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Goal Bar Styling</h2>
-            <span class="pill pill-ok">Auto-saved ✓</span>
           </div>
           <div class="stack-sm">
             <div class="row-2">
@@ -1533,8 +1581,8 @@
               </select>
             </label>
             <div class="row-2">
-              <label class="field">Card Color<input id="ogCardBg" type="color" value="#1d1d1f" style="height:37px;padding:3px;cursor:pointer;"></label>
-              <label class="field">Progress Accent<input id="ogAccent" type="color" value="#2997ff" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Card Color<input id="ogCardBg" type="color" value="#1d1d1f" class="color-swatch-input"></label>
+              <label class="field">Progress Accent<input id="ogAccent" type="color" value="#2997ff" class="color-swatch-input"></label>
             </div>
             <div class="row-2">
               <label class="field">Card Opacity (%)<input id="ogOpacity" type="number" min="0" max="100" value="92"></label>
@@ -1542,28 +1590,30 @@
             </div>
           </div>
         </section>
+        </div>
       </div>
 
       <!-- OBS Panel 3: Milestone Board Overlay -->
-      <div id="obsPanelMilestones" class="grid-2" hidden>
+      <div id="obsPanelMilestones" class="split-pane split-preview" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Milestone Board Preview</h2>
             <div class="btn-row">
-              <select id="obsMsSelect" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Goal for Milestone Board"></select>
+              <select id="obsMsSelect" class="scope-pill-select input-compact" aria-label="Goal for Milestone Board"></select>
               <button id="obsMsEditBtn" type="button" class="btn btn-link btn-sm">Edit Milestones →</button>
             </div>
           </div>
-          <div id="obsMsStage" class="obs-stage" style="height:auto;min-height:210px;" data-bg="transparent">
-            <div id="obsMsPreview" style="width:100%;max-width:340px;"></div>
+          <div id="obsMsStage" class="obs-stage dock-frame-tall" data-bg="transparent">
+            <div id="obsMsPreview" class="w-full-340"></div>
           </div>
-          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
-            <p class="section-kicker" style="margin:0;">Browser Source URL (Milestone Board)</p>
-            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>380 × 440 px</strong></span>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0">Browser Source URL (Milestone Board)</p>
+            <span class="helper-text text-xs">Recommended: <strong>380 × 440 px</strong></span>
           </div>
-          <div id="obsMsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
-            <button id="obsMsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Milestone URL</button>
+          <div id="obsMsUrlBox" class="mono-box is-url mb-2"></div>
+          <div class="btn-row mb-3">
+            <button id="obsMsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
             <button id="obsMsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
           </div>
           <div class="obs-howto-box">
@@ -1573,10 +1623,11 @@
             <div>3. Click <strong>OK</strong>. Checkmarks unlock live whenever donations hit each target.</div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Board Layout &amp; Styling</h2>
-            <span class="pill pill-ok">Auto-saved ✓</span>
           </div>
           <div class="stack-sm">
             <div class="row-2">
@@ -1596,8 +1647,8 @@
               </label>
             </div>
             <div class="row-2">
-              <label class="field">Card Color<input id="omCardBg" type="color" value="#1d1d1f" style="height:37px;padding:3px;cursor:pointer;"></label>
-              <label class="field">Accent Color<input id="omAccent" type="color" value="#2997ff" style="height:37px;padding:3px;cursor:pointer;"></label>
+              <label class="field">Card Color<input id="omCardBg" type="color" value="#1d1d1f" class="color-swatch-input"></label>
+              <label class="field">Accent Color<input id="omAccent" type="color" value="#2997ff" class="color-swatch-input"></label>
             </div>
             <div class="row-2">
               <label class="field">Card Opacity (%)<input id="omOpacity" type="number" min="0" max="100" value="92"></label>
@@ -1613,10 +1664,12 @@
             </div>
           </div>
         </section>
+        </div>
       </div>
 
       <!-- OBS Panel 5: Alerts & Mediashare -->
-      <div id="obsPanelAlerts" class="grid-2" hidden>
+      <div id="obsPanelAlerts" class="split-pane split-preview" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Alert Pop-Up + Mediashare Preview</h2>
@@ -1625,13 +1678,13 @@
           <div class="obs-stage al-obs-stage" data-bg="transparent">
             <iframe id="obsAlertsPreviewFrame" class="al-preview-frame is-obs" title="OBS alert overlay preview" tabindex="-1"></iframe>
           </div>
-          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
-            <p class="section-kicker" style="margin:0;">Unified Browser Source URL (Recommended)</p>
-            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>640 × 520 px</strong></span>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0">Unified Browser Source URL (Recommended)</p>
+            <span class="helper-text text-xs">Recommended: <strong>640 × 520 px</strong></span>
           </div>
-          <div id="obsAlertsUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
-            <button id="obsAlertsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Alerts URL</button>
+          <div id="obsAlertsUrlBox" class="mono-box is-url mb-2"></div>
+          <div class="btn-row mb-3">
+            <button id="obsAlertsCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
             <button id="obsAlertsRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
             <button id="obsAlertsTestBtn" type="button" class="btn btn-pill btn-sm">Test Alert</button>
             <button id="obsAlertsTestMediaBtn" type="button" class="btn btn-pill btn-sm">Test X Media</button>
@@ -1643,61 +1696,207 @@
             <div>3. Click <strong>OK</strong>. One source plays every alert and shared clip in order.</div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title">Split Media Layer (Optional)</h2>
             <span class="pill">Advanced</span>
           </div>
-          <p class="helper-text" style="margin-bottom:10px;">Want shared clips in a different spot from the text pop-up? Add this media-only source and switch the Unified source to text only. Both stay synced to the same queue.</p>
-          <div class="btn-row" style="justify-content:space-between;width:100%;margin-bottom:4px;">
-            <p class="section-kicker" style="margin:0;">Media-Only URL</p>
-            <span class="helper-text" style="font-size:11.5px;">Recommended: <strong>800 × 500 px</strong></span>
+          <p class="helper-text mb-25">Want shared clips in a different spot from the text pop-up? Add this media-only source and switch the Unified source to text only. Both stay synced to the same queue.</p>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0">Media-Only URL</p>
+            <span class="helper-text text-xs">Recommended: <strong>800 × 500 px</strong></span>
           </div>
-          <div id="obsMediaUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
+          <div id="obsMediaUrlBox" class="mono-box is-url mb-2"></div>
+          <div class="btn-row mb-3">
             <button id="obsMediaCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy Media URL</button>
             <button id="obsTextOnlyCopyBtn" type="button" class="btn btn-pill btn-sm">Copy Text-Only Alerts URL</button>
           </div>
           <div class="stack-sm">
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Every Platform</span><span class="check-right">All 15 donation platforms plus manual gifts</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>X Video &amp; Photos</span><span class="check-right">No API key, cached locally</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>YouTube &amp; Shorts</span><span class="check-right">Official player with start time</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span id="obsYtdlpDot" class="check-dot warn"></span>TikTok &amp; IG Reels</span><span id="obsYtdlpTxt" class="check-right">Install yt-dlp in Mediashare Rules</span></div>
+            <div class="check-row cursor-default"><span class="check-left"><span class="check-dot ok"></span>Every Platform</span><span class="check-right">All 15 donation platforms plus manual gifts</span></div>
+            <div class="check-row cursor-default"><span class="check-left"><span class="check-dot ok"></span>X Video &amp; Photos</span><span class="check-right">No API key, cached locally</span></div>
+            <div class="check-row cursor-default"><span class="check-left"><span class="check-dot ok"></span>YouTube &amp; Shorts</span><span class="check-right">Official player with start time</span></div>
+            <div class="check-row cursor-default"><span class="check-left"><span id="obsYtdlpDot" class="check-dot warn"></span>TikTok &amp; IG Reels</span><span id="obsYtdlpTxt" class="check-right">Install yt-dlp in Mediashare Rules</span></div>
           </div>
         </section>
+        </div>
       </div>
 
-      <!-- OBS Panel 4: Native OBS Custom Browser Dock -->
-      <div id="obsPanelDock" class="grid-2" hidden>
+      <!-- OBS Panel 5: Ultra-Lightweight Local Clock Overlay -->
+      <div id="obsPanelClock" class="split-pane split-preview" hidden>
+        <div class="pane">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">OBS Control Dock (No Plugin Required)</h2>
-            <span id="obsDockConnBadge" class="pill">Ready</span>
+            <h2 class="card-title" data-i18n="obs.clockPreviewTitle">Clock Overlay Preview</h2>
+            <div class="btn-row">
+              <span id="ocSaveStatus" class="pill pill-ok" hidden>Saved ✓</span>
+              <span id="obsClockConnBadge" class="pill pill-ok" hidden>Live</span>
+            </div>
           </div>
-          <div id="obsDockIllustration" style="margin-bottom:10px;"></div>
-          <p class="section-kicker">OBS Custom Browser Dock URL</p>
-          <div id="obsDockUrlBox" class="mono-box" style="margin-bottom:8px;"></div>
-          <div class="btn-row" style="margin-bottom:12px;">
-            <button id="obsDockCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Copy OBS Dock URL</button>
-            <button id="obsDockRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
+          <div id="obsClockStage" class="obs-stage" data-bg="transparent">
+            <div id="obsClockPreviewCard" class="obs-clock-preview">
+              <div id="ocPrevLabel" class="oc-prev-label" hidden></div>
+              <div class="oc-prev-time-row">
+                <span id="ocPrevTime" class="oc-prev-time">00:00:00</span>
+                <span id="ocPrevPeriod" class="oc-prev-period" hidden>AM</span>
+              </div>
+              <div id="ocPrevMeta" class="oc-prev-meta">
+                <span id="ocPrevDate"></span>
+                <span id="ocPrevTz" class="oc-prev-tz"></span>
+              </div>
+            </div>
+          </div>
+          <div class="btn-row row-between-full mb-1">
+            <p class="section-kicker m-0">Browser Source URL (Clock)</p>
+            <span class="helper-text text-xs">Recommended: <strong>360 × 140 px</strong></span>
+          </div>
+          <div id="obsClockUrlBox" class="mono-box is-url mb-2"></div>
+          <div class="btn-row mb-3 flex-wrap">
+            <button id="obsClockCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
+            <button id="obsClockCompactCopyBtn" type="button" class="btn btn-pill btn-sm">Copy Compact URL</button>
+            <button id="obsClockRevealBtn" type="button" class="btn btn-pill btn-sm">Show Full URL</button>
           </div>
           <div class="obs-howto-box">
-            <strong>Install in OBS Studio (10 seconds, zero DLL):</strong>
-            <div>1. In OBS Studio top menu, click <strong>Docks</strong> → <strong>Custom Browser Docks…</strong></div>
-            <div>2. Type <code>Stream Timer</code> under <strong>Dock Name</strong> and paste the URL above under <strong>URL</strong>.</div>
-            <div>3. Click <strong>Apply</strong>, then snap the dock panel anywhere inside OBS.</div>
+            <strong>Replaces external clock browser sources:</strong>
+            <div>1. In OBS <strong>Sources</strong>, click <strong>+</strong> → <strong>Browser</strong> and paste the URL above.</div>
+            <div>2. Set Width <code>360</code>, Height <code>140</code> (or full canvas <code>1920 × 1080</code>).</div>
+            <div>3. Zero internet, zero 60fps loop, ticks cleanly once per second on your PC clock.</div>
           </div>
         </section>
+        </div>
+        <div class="pane is-inspector">
         <section class="card">
-          <div class="card-head"><h2 class="card-title">What You Control Inside OBS</h2></div>
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="obs.clockFormatTitle">Clock Format &amp; Appearance</h2>
+            
+          </div>
           <div class="stack-sm">
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Live Timer Controls</span><span class="check-right">Pause, Resume, +1m, +5m, -1m, Rush</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Goals &amp; Milestones Live Deck</span><span class="check-right">Progress bar, unlocks &amp; quick +Add</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Real-Time Gift Ticker</span><span class="check-right">Latest incoming donations across all platforms</span></div>
-            <div class="check-row" style="cursor:default;"><span class="check-left"><span class="check-dot ok"></span>Zero Crash &amp; Auto-Updated</span><span class="check-right">Runs locally via OBS native docks, zero C++ DLL risk</span></div>
-            <p class="helper-text" style="margin-top:6px;">Tip: Because this uses OBS Studio's built-in Custom Browser Dock, it works on every OBS update without Admin privileges and stays synced when future tools like Song Request are added.</p>
+            <div class="row-2">
+              <label class="field"><span data-i18n="obs.clockTimeFmt">Time Format</span>
+                <select id="ocFormat">
+                  <option value="24h">24-hour (00:00)</option>
+                  <option value="12h">12-hour (AM / PM)</option>
+                </select>
+              </label>
+              <label class="field"><span data-i18n="obs.clockDateFmt">Date Format</span>
+                <select id="ocDateFmt">
+                  <option value="short">Short (Sat, Dec 26)</option>
+                  <option value="long">Long (Saturday, December 26, 2026)</option>
+                  <option value="iso">ISO (2026-12-26)</option>
+                  <option value="numeric">Numeric (26/12/2026)</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field"><span data-i18n="obs.clockTimezone">Timezone</span>
+                <select id="ocTz">
+                  <option value="auto">Auto (PC Local Time)</option>
+                  <option value="Asia/Jakarta">WIB (Asia/Jakarta)</option>
+                  <option value="Asia/Makassar">WITA (Asia/Makassar)</option>
+                  <option value="Asia/Jayapura">WIT (Asia/Jayapura)</option>
+                  <option value="Asia/Singapore">SGT (Asia/Singapore)</option>
+                  <option value="Asia/Tokyo">JST (Asia/Tokyo)</option>
+                  <option value="Asia/Seoul">KST (Asia/Seoul)</option>
+                  <option value="UTC">UTC</option>
+                  <option value="America/New_York">EST/EDT (New York)</option>
+                  <option value="America/Los_Angeles">PST/PDT (Los Angeles)</option>
+                  <option value="Europe/London">GMT/BST (London)</option>
+                  <option value="custom">Custom IANA…</option>
+                </select>
+              </label>
+              <label class="field"><span data-i18n="obs.clockLabel">Optional Label</span>
+                <input id="ocLabel" type="text" maxlength="40" placeholder="e.g. Local Time">
+              </label>
+            </div>
+            <label id="ocTzCustomWrap" class="field" hidden>Custom IANA Timezone
+              <input id="ocTzCustom" type="text" maxlength="64" placeholder="e.g. Asia/Bangkok or Europe/Berlin">
+            </label>
+            <div class="row-2">
+              <label class="toggle-row"><span data-i18n="obs.clockShowSec">Show Seconds</span><input id="ocShowSec" type="checkbox" checked></label>
+              <label class="toggle-row"><span data-i18n="obs.clockShowDate">Show Date</span><input id="ocShowDate" type="checkbox" checked></label>
+            </div>
+            <div class="row-2">
+              <label class="toggle-row"><span data-i18n="obs.clockShowTz">Show Timezone</span><input id="ocShowTz" type="checkbox" checked></label>
+              <label class="toggle-row"><span data-i18n="obs.clockCompact">Compact Pill Layout</span><input id="ocCompact" type="checkbox"></label>
+            </div>
+            <hr class="hairline">
+            <div class="row-2">
+              <label class="field"><span data-i18n="obs.clockBg">Background</span>
+                <select id="ocBg">
+                  <option value="transparent">Transparent</option>
+                  <option value="dark">Dark</option>
+                  <option value="chroma">Chroma Green</option>
+                  <option value="color">Custom Color</option>
+                </select>
+              </label>
+              <label class="field"><span data-i18n="obs.clockPos">Position</span>
+                <select id="ocPos">
+                  <option value="bottom-left">Bottom Left</option>
+                  <option value="bottom-right">Bottom Right</option>
+                  <option value="top-left">Top Left</option>
+                  <option value="top-right">Top Right</option>
+                  <option value="center">Center</option>
+                </select>
+              </label>
+            </div>
+            <label id="ocBgColorWrap" class="field" hidden>Custom Background Color
+              <input id="ocBgColor" type="color" value="#00ff00" class="color-swatch-input">
+            </label>
+            <div class="row-2">
+              <label class="field"><span data-i18n="obs.clockFont">Font Family</span>
+                <select id="ocFont">
+                  <option value="mono">SF Mono (Tabular)</option>
+                  <option value="sans">SF Pro Sans</option>
+                  <option value="rounded">Rounded</option>
+                  <option value="serif">Serif</option>
+                </select>
+              </label>
+              <label class="field"><span data-i18n="obs.clockFontSize">Font Size (px)</span>
+                <input id="ocSize" type="number" min="18" max="96" value="40">
+              </label>
+            </div>
+            <div class="row-3">
+              <label class="field"><span data-i18n="obs.clockCardColor">Card Color</span><input id="ocCardBg" type="color" value="#1d1d1f" class="color-swatch-input"></label>
+              <label class="field"><span data-i18n="obs.clockTextColor">Text Color</span><input id="ocText" type="color" value="#ffffff" class="color-swatch-input"></label>
+              <label class="field"><span data-i18n="obs.clockAccentColor">Accent Color</span><input id="ocAccent" type="color" value="#2997ff" class="color-swatch-input"></label>
+            </div>
+            <div class="row-2">
+              <label class="field"><span data-i18n="obs.clockScale">Scale (%)</span><input id="ocScale" type="number" min="50" max="200" step="5" value="100"></label>
+              <label class="field"><span data-i18n="obs.clockOpacity">Card Opacity (%)</span><input id="ocOpacity" type="number" min="0" max="100" value="92"></label>
+            </div>
+            <label class="toggle-row"><span data-i18n="obs.clockInHud">Also show compact clock inside Timer Overlay (/source)</span><input id="ocShowInTimerHud" type="checkbox"></label>
           </div>
         </section>
+        </div>
+      </div>
+
+      <!-- OBS Panel 6: Native OBS Custom Browser Dock -->
+      <div id="obsPanelDock" class="split-pane split-preview" hidden>
+        <div class="pane">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title" data-i18n="obs.dockTitle">OBS Control Dock</h2>
+            <span id="obsDockConnBadge" class="pill pill-ok" hidden>Live</span>
+          </div>
+          <p class="section-kicker" data-i18n="obs.dockUrlKicker">Custom Browser Dock URL</p>
+          <div id="obsDockUrlBox" class="mono-box is-url mb-2"></div>
+          <p class="url-trust-hint">Full private URL is copied automatically. Keep hidden while streaming.</p>
+          <div class="btn-row mb-3">
+            <button id="obsDockCopyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="goals.copyObs">Copy OBS URL</button>
+            <button id="obsDockRevealBtn" type="button" class="btn btn-pill btn-sm" data-i18n="obs.dockReveal">Show Full URL</button>
+          </div>
+          <div class="obs-howto-box">
+            <strong>OBS Studio Setup:</strong>
+            <div>1. <strong>Docks</strong> → <strong>Custom Browser Docks…</strong></div>
+            <div>2. Name: <code>Stream Timer</code>, paste URL above.</div>
+            <div>3. Click <strong>Apply</strong> and dock anywhere.</div>
+          </div>
+        </section>
+        </div>
+        <div class="pane is-inspector">
+          <iframe id="obsDockLiveFrame" class="obs-dock-live-frame" title="Live OBS Control Dock Preview"></iframe>
+        </div>
       </div>
     </section>
 
@@ -1706,34 +1905,34 @@
       <div class="view-head">
         <div>
           <h1 class="view-title" data-i18n="integ.title">Integrations</h1>
-          <p class="view-sub" data-i18n="integ.sub">Manage live local sockets, regional webhooks, and 1-click Local Webhook Tunnel.</p>
+          <p class="view-sub" data-i18n="integ.sub">Manage live local sockets, regional webhooks, and your free Permanent Webhook Relay.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Integrations tabs">
-          <button type="button" class="seg-btn active" data-integ-tab="sockets" data-i18n="integ.tabSockets">Live Sockets (Local)</button>
-          <button type="button" class="seg-btn" data-integ-tab="webhooks" data-i18n="integ.tabWebhooks">Webhooks &amp; Tunnel</button>
-          <button type="button" class="seg-btn" data-integ-tab="test" data-i18n="integ.tabTest">Event Simulator</button>
-          <button type="button" class="seg-btn" data-integ-tab="payloads">Payload Inspector</button>
+          <button type="button" class="seg-btn active" data-integ-tab="sockets" data-i18n="integ.tabSockets" role="tab" aria-selected="true" tabindex="0">Live Sockets (Local)</button>
+          <button type="button" class="seg-btn" data-integ-tab="webhooks" data-i18n="integ.tabWebhooks" role="tab" aria-selected="false" tabindex="-1">Webhooks &amp; Tunnel</button>
+          <button type="button" class="seg-btn" data-integ-tab="test" data-i18n="integ.tabTest" role="tab" aria-selected="false" tabindex="-1">Event Simulator</button>
+          <button type="button" class="seg-btn" data-integ-tab="payloads" role="tab" aria-selected="false" tabindex="-1" data-i18n="integ.tabPayloads">Payload Inspector</button>
         </div>
       </div>
 
-      <div id="integPanelSockets" class="stack-sm">
+      <div id="integPanelSockets" class="view-scroll"><div class="view-scroll-inner">
         <div id="socketCardsGrid" class="grid-2"></div>
-      </div>
+      </div></div>
 
-      <div id="integPanelWebhooks" class="stack-sm" hidden>
+      <div id="integPanelWebhooks" class="view-scroll" hidden><div class="view-scroll-inner">
         <section class="card">
           <div class="card-head">
             <h2 class="card-title" data-i18n="integ.tunnelTitle">Permanent Webhook Relay (Free)</h2>
             <span id="tunnelBadge" class="pill">Stopped</span>
           </div>
-          <p class="helper-text" style="margin-bottom:10px;" data-i18n="integ.tunnelSub">One permanent HTTPS Webhook URL for Tako.id, Saweria, SociaBuzz, Ko-fi, Chzzk, and LivePix. Paste once in your creator dashboard - never resets when you restart Stream Timer.</p>
-          <div class="btn-row" style="margin-bottom:10px;">
-            <button id="tunnelRelayBtn" type="button" class="btn btn-primary btn-pill btn-sm">Enable Permanent Relay (Free)</button>
+          <p class="helper-text mb-25" data-i18n="integ.tunnelSub">One permanent HTTPS Webhook URL for Tako.id, Saweria, SociaBuzz, Ko-fi, Chzzk, and LivePix. Paste once in your creator dashboard; it never resets when you restart Stream Timer.</p>
+          <div class="btn-row mb-25">
+            <button id="tunnelRelayBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="integ.enableRelay">Enable Permanent Relay (Free)</button>
             <button id="tunnelStopBtn" type="button" class="btn btn-pill btn-sm" data-i18n="integ.tunnelStop">Disconnect</button>
           </div>
           <details id="tunnelAdvancedDetails" class="tunnel-adv">
-            <summary>Advanced: Quick Tunnel &amp; Custom Domain</summary>
-            <div class="row-2" style="align-items:end;margin-top:10px;">
+            <summary data-i18n="integ.advTunnel">Advanced: Quick Tunnel &amp; Custom Domain</summary>
+            <div class="row-2 items-end mt-3">
               <label class="field">Active Public Base URL (or paste custom HTTPS domain)
                 <input id="tunnelUrlInput" type="text" placeholder="https://your-domain.com or click Start Cloudflare Quick Tunnel">
               </label>
@@ -1744,10 +1943,13 @@
             </div>
           </details>
         </section>
+        <div id="whLocalWarn" class="wh-local-warn" hidden>
+          <span data-i18n="integ.localWarn">Local only: Click Enable Permanent Relay (Free) above before pasting these URLs into external donation dashboards.</span>
+        </div>
         <div id="webhookCardsGrid" class="grid-2"></div>
-      </div>
+      </div></div>
 
-      <div id="integPanelTest" class="grid-2" hidden>
+      <div id="integPanelTest" class="split-pane" hidden><div class="pane">
         <section class="card">
           <div class="card-head"><h2 class="card-title">Simulate Streamlabs Event</h2></div>
           <div class="stack-sm">
@@ -1777,8 +1979,7 @@
             </div>
             <button id="simSlBtn" type="button" class="btn btn-primary btn-pill btn-full">Send Test Streamlabs Event</button>
           </div>
-        </section>
-
+        </section></div><div class="pane is-inspector">
         <section class="card">
           <div class="card-head"><h2 class="card-title">Simulate Regional Webhook</h2></div>
           <div class="stack-sm">
@@ -1790,25 +1991,25 @@
             </div>
             <button id="simWhBtn" type="button" class="btn btn-primary btn-pill btn-full">Send Signed Test Webhook</button>
           </div>
-        </section>
+        </section></div>
       </div>
 
-      <div id="integPanelPayloads" class="stack-sm" hidden>
+      <div id="integPanelPayloads" class="view-scroll" hidden><div class="view-scroll-inner">
         <section class="card">
           <div class="card-head">
             <div>
               <h2 class="card-title">Raw Payload Inspector</h2>
-              <p class="helper-text" style="margin:2px 0 0;">The last 50 incoming events exactly as each platform sent them. Tokens, signatures and cookies are removed before saving.</p>
+              <p class="helper-text mt-tight">The last 50 incoming events exactly as each platform sent them. Tokens, signatures and cookies are removed before saving.</p>
             </div>
             <div class="btn-row">
-              <select id="plProvSel" class="scope-pill-select" style="height:28px;font-size:12px;" aria-label="Filter payloads by platform"><option value="">All Platforms</option></select>
+              <select id="plProvSel" class="scope-pill-select input-compact" aria-label="Filter payloads by platform"><option value="">All Platforms</option></select>
               <button id="plRefreshBtn" type="button" class="btn btn-pill btn-sm">Refresh</button>
-              <button id="plClearBtn" type="button" class="btn btn-pill btn-sm" style="color:var(--danger);">Clear</button>
+              <button id="plClearBtn" type="button" class="btn btn-pill btn-sm text-danger">Clear</button>
             </div>
           </div>
           <div id="plList" class="stack-sm"></div>
         </section>
-      </div>
+      </div></div>
     </section>
 
     <!-- ═══════════════ VIEW 8: SETTINGS (YouTube / Twitch / Currency FX / Desktop & Backup) ═══════════════ -->
@@ -1819,21 +2020,21 @@
           <p class="view-sub" data-i18n="set.sub">Channel pricing catalog, 166 live exchange rates, and native desktop preferences.</p>
         </div>
         <div class="segmented" role="tablist" aria-label="Settings tabs">
-          <button type="button" class="seg-btn active" data-set-tab="youtube"><span data-i18n="set.tabYoutube">YouTube Catalog</span><span id="ytTabBadge" class="pill pill-warn" hidden style="margin-left:5px;padding:1px 6px;font-size:10px;">0</span></button>
-          <button type="button" class="seg-btn" data-set-tab="twitch" data-i18n="set.tabTwitch">Twitch Catalog</button>
-          <button type="button" class="seg-btn" data-set-tab="currency" data-i18n="set.tabCurrency">Currency &amp; FX</button>
-          <button type="button" class="seg-btn" data-set-tab="desktop" data-i18n="set.tabDesktop">Desktop &amp; Backup</button>
+          <button type="button" class="seg-btn active" data-set-tab="youtube" role="tab" aria-selected="true" tabindex="0"><span data-i18n="set.tabYoutube">YouTube Catalog</span><span id="ytTabBadge" class="pill pill-warn tab-inline-badge" hidden>0</span></button>
+          <button type="button" class="seg-btn" data-set-tab="twitch" data-i18n="set.tabTwitch" role="tab" aria-selected="false" tabindex="-1">Twitch Catalog</button>
+          <button type="button" class="seg-btn" data-set-tab="currency" data-i18n="set.tabCurrency" role="tab" aria-selected="false" tabindex="-1">Currency &amp; FX</button>
+          <button type="button" class="seg-btn" data-set-tab="desktop" data-i18n="set.tabDesktop" role="tab" aria-selected="false" tabindex="-1">Desktop &amp; Backup</button>
         </div>
       </div>
 
-      <div id="setPanelYoutube">
+      <div id="setPanelYoutube" class="view-scroll"><div class="view-scroll-inner">
         <section id="ytDiscoveredCard" class="card yt-disc-card" hidden>
           <div class="card-head">
             <div>
               <h2 class="card-title">Auto-Detected YouTube Membership Levels</h2>
-              <p class="helper-text" style="margin:2px 0 0;">These levels came from live events and temporarily used your Default tier. Map them in 1 click.</p>
+              <p class="helper-text mt-tight">These levels came from live events and temporarily used your Default tier. Map them in 1 click.</p>
             </div>
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-2);">
+            <label class="check-inline-sm">
               <input id="ytResolveRetroChk" type="checkbox" checked>
               Retroactively update Finance &amp; add missing timer credit
             </label>
@@ -1846,7 +2047,7 @@
             <div class="card-head">
               <div>
                 <h2 class="card-title">YouTube Membership Levels</h2>
-                <p class="helper-text" style="margin:2px 0 0;">Matches automatically across capitalization, spacing, emojis, and saved aliases.</p>
+                <p class="helper-text mt-tight">Matches automatically across capitalization, spacing, emojis, and saved aliases.</p>
               </div>
               <button id="saveYtBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button>
             </div>
@@ -1867,36 +2068,37 @@
             </div>
           </section>
         </div>
-      </div>
+      </div></div>
 
-      <div id="setPanelTwitch" hidden>
+      <div id="setPanelTwitch" class="view-scroll" hidden><div class="view-scroll-narrow">
         <section class="card">
           <div class="card-head"><h2 class="card-title">Twitch Subscription Tiers</h2><button id="saveTwBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button></div>
           <div id="twTierMatrix" class="stack-sm"></div>
         </section>
-      </div>
+      </div></div>
 
-      <div id="setPanelCurrency" class="grid-2" hidden>
+      <div id="setPanelCurrency" class="split-pane" hidden><div class="pane">
         <div class="stack">
           <section id="setBaseCurCard" class="card">
             <div class="card-head">
-              <h2 class="card-title">Operating Base Currency</h2>
+              <h2 class="card-title" data-i18n="set.baseCurTitle">Operating Base Currency</h2>
               <span id="setBaseCurBadge" class="pill pill-accent">USD</span>
             </div>
             <div class="stack-sm">
               <label class="field">Profile Currency
                 <select id="setBaseCurSelect"></select>
               </label>
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-2);">
+              <label class="toggle-row">
+                <span data-i18n="set.resetPresets">Reset tier &amp; fee presets to this currency's defaults</span>
                 <input id="setBaseCurResetChk" type="checkbox">
-                Reset tier &amp; fee presets to this currency's defaults
               </label>
+              <p class="cur-warn-note" data-i18n="set.fxCurWarn">Switching currency relabels existing rules, goals, and past amounts without FX conversion.</p>
               <div class="btn-row">
-                <button id="setBaseCurApplyBtn" type="button" class="btn btn-primary btn-pill btn-sm">Apply Currency</button>
+                <button id="setBaseCurApplyBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="set.applyCur">Apply Currency</button>
               </div>
               <hr class="hairline">
-              <div class="btn-row" style="justify-content:space-between;width:100%;">
-                <span style="font-size:12.5px;font-weight:600;color:var(--fg);">Home / Payout Currency (Optional)</span>
+              <div class="btn-row row-between-full">
+                <span class="label-row-strong" data-i18n="set.payoutTitle">Home / Payout Currency (Optional)</span>
                 <span id="setPayoutCurBadge" class="pill">Off</span>
               </div>
               <label class="field">Display Local Equivalent In
@@ -1912,60 +2114,70 @@
               <label class="field">Refresh Interval
                 <select id="fxIntSel"><option value="1">Every 1 hour</option><option value="6" selected>Every 6 hours</option><option value="12">Every 12 hours</option><option value="24">Every 24 hours</option></select>
               </label>
-              <div id="fxInfoBox" class="mono-box"></div>
+              <div id="fxInfoBox" class="fx-info-quiet"></div>
               <div class="btn-row">
                 <button id="fxNowBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="set.fxUpdateNow">Update Rates Now</button>
                 <button id="fxSaveBtn" type="button" class="btn btn-pill btn-sm" data-i18n="common.save">Save</button>
               </div>
             </div>
           </section>
-        </div>
+        </div></div><div class="pane is-inspector">
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title" data-i18n="set.fxRatesTitle">Live Cross-Rates</h2>
-            <input id="fxSearchIn" type="search" placeholder="Filter (JPY, IDR…)" aria-label="Filter currencies" style="height:31px;width:155px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg);">
+            <h2 id="fxRatesTitle" class="card-title" data-i18n="set.fxRatesTitle">Offline Baseline Rates</h2>
+            <input id="fxSearchIn" type="search" placeholder="Filter (JPY, IDR…)" aria-label="Filter currencies" class="search-input-compact">
           </div>
-          <div id="fxRatesList" class="table-scroll" style="max-height:270px;"></div>
-        </section>
+          <div id="fxRatesList" class="table-scroll scroll-y-270"></div>
+        </section></div>
       </div>
 
-      <div id="setPanelDesktop" class="grid-2" hidden>
+      <div id="setPanelDesktop" class="split-pane" hidden><div class="pane">
+        <div class="stack">
+        <section class="card">
+          <div class="card-head"><h2 class="card-title" data-i18n="set.generalTitle">General</h2></div>
+          <div class="stack-sm">
+            <label class="field"><span data-i18n="set.langLabel">Language</span><select id="setLangSelect"></select></label>
+            <label class="toggle-row">
+              <span data-i18n="set.closeToTray">Keep running in Windows System Tray on Close</span>
+              <input id="setCloseToTrayChk" type="checkbox">
+            </label>
+          </div>
+        </section>
         <section class="card">
           <div class="card-head"><h2 class="card-title" data-i18n="set.hotkeysTitle">Global Keyboard Shortcuts</h2></div>
           <div class="stack-sm">
-            <label class="field">Language<select id="setLangSelect"></select></label>
-            <label class="field">Pause / Resume Hotkey<input id="hkToggle" type="text" value="CommandOrControl+Shift+Space"></label>
-            <label class="field">Add 1 Min Hotkey<input id="hkAdd1" type="text" value="CommandOrControl+Shift+Up"></label>
-            <label class="field">Add 5 Min Hotkey<input id="hkAdd5" type="text" value="CommandOrControl+Shift+Right"></label>
-            <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg-2);padding:4px 0;">
-              <input id="setCloseToTrayChk" type="checkbox">
-              Keep running in Windows System Tray when clicking Close (×)
-            </label>
-            <button id="saveDesktopBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button>
+            <label class="field"><span data-i18n="set.hkToggle">Pause / Resume Hotkey</span><input id="hkToggle" type="text" value="Ctrl+Shift+Space" class="input-hotkey"></label>
+            <label class="field"><span data-i18n="set.hkAdd1">Add 1 Min Hotkey</span><input id="hkAdd1" type="text" value="Ctrl+Shift+Up" class="input-hotkey"></label>
+            <label class="field"><span data-i18n="set.hkAdd5">Add 5 Min Hotkey</span><input id="hkAdd5" type="text" value="Ctrl+Shift+Right" class="input-hotkey"></label>
+            <p class="helper-text m-0" data-i18n="set.hkHelp">Click a box and press your key combo (e.g. Ctrl+Shift+Space). Press Esc to cancel.</p>
+            <div class="btn-row pt-tight">
+              <button id="saveDesktopBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="common.save">Save</button>
+            </div>
           </div>
         </section>
+        </div></div><div class="pane is-inspector">
         <div class="stack">
           <section class="card">
             <div class="card-head">
-              <h2 class="card-title">Software Update</h2>
+              <h2 class="card-title" data-i18n="set.updateTitle">Software Update</h2>
               <span id="updVersionPill" class="pill">v1.0.0</span>
             </div>
             <div class="stack-sm">
-              <div class="btn-row" style="justify-content:space-between;">
+              <div class="btn-row row-between">
                 <span id="updStatusText" class="helper-text">Stream Timer keeps your local profiles &amp; SQLite databases 100% safe across updates.</span>
                 <span id="updStateBadge" class="pill">Up to Date</span>
               </div>
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg-2);padding-top:2px;">
+              <label class="toggle-row">
+                <span data-i18n="set.updAutoCheck">Automatically check for updates</span>
                 <input id="updAutoCheckChk" type="checkbox" checked>
-                Automatically check for updates
               </label>
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg-2);">
+              <label class="toggle-row">
+                <span data-i18n="set.updAutoInstall">Auto-download updates when timer is paused</span>
                 <input id="updAutoInstallChk" type="checkbox">
-                Automatically download updates when timer is paused (OBS overlay auto-refreshes)
               </label>
-              <div id="updNotesBox" class="mono-box" hidden style="white-space:pre-wrap;word-break:normal;overflow-wrap:break-word;font-family:var(--font-body);font-size:12px;"></div>
-              <div class="btn-row" style="padding-top:2px;">
-                <button id="updCheckBtn" type="button" class="btn btn-primary btn-pill btn-sm">Check for Updates</button>
+              <div id="updNotesBox" class="mono-box mono-note-pre" hidden></div>
+              <div class="btn-row pt-tight">
+                <button id="updCheckBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="set.checkUpdates">Check for Updates</button>
                 <button id="updInstallBtn" type="button" class="btn btn-primary btn-pill btn-sm" hidden>Download &amp; Install Update</button>
               </div>
             </div>
@@ -1974,14 +2186,14 @@
           <section class="card">
             <div class="card-head"><h2 class="card-title" data-i18n="set.backupTitle">Profile Backup &amp; Restore (.stbackup)</h2></div>
             <div class="stack-sm">
-              <p class="helper-text">Export a single portable file containing this profile's SQLite database, timer rules, donation history, and archived financial sessions.</p>
+              <p class="helper-text" data-i18n="set.backupSub">Export a single portable file containing this profile's saved data, timer rules, donation history, and archived financial sessions.</p>
               <div class="btn-row">
                 <button id="setExportBakBtn" type="button" class="btn btn-primary btn-pill btn-sm" data-i18n="prof.backup">Export Backup (.stbackup)</button>
                 <button id="setImportBakBtn" type="button" class="btn btn-pill btn-sm" data-i18n="prof.import">Import Backup…</button>
               </div>
             </div>
           </section>
-        </div>
+        </div></div>
       </div>
     </section>
   </main>
@@ -2044,7 +2256,7 @@
 <dialog id="finExportDialog" class="apple-dialog" aria-labelledby="finExpDlgTitle">
   <form method="dialog">
     <h2 id="finExpDlgTitle" data-i18n="fin.exportReport">Export Report</h2>
-    <p id="finExpDesc" class="helper-text" style="margin-bottom:12px;"></p>
+    <p id="finExpDesc" class="helper-text mb-3"></p>
     <div class="stack-sm">
       <button type="button" class="export-card-btn" data-exp-fmt="xlsx"><div><strong>Excel Workbook (.xlsx)</strong><span>3 formatted sheets: Summary, Platforms &amp; Ledger</span></div><span class="pill">.xlsx</span></button>
       <button type="button" class="export-card-btn" data-exp-fmt="csv"><div><strong>CSV Spreadsheet (.csv)</strong><span>Excel &amp; Google Sheets UTF-8 BOM</span></div><span class="pill">.csv</span></button>
@@ -2063,7 +2275,7 @@
       <label class="field">Profile Name<input id="edProfName" type="text" maxlength="60"></label>
       <label class="field">Channel Handle (Optional)<input id="edProfHandle" type="text" maxlength="60" placeholder="@yourchannel"></label>
       <div>
-        <span style="display:block;font-size:12px;font-weight:600;color:var(--fg-2);margin-bottom:6px;">Profile Accent</span>
+        <span class="label-block-sm">Profile Accent</span>
         <div id="edProfSwatches" class="ob-swatch-row"></div>
       </div>
       <p class="helper-text">Operating currency, payout currency, and language can be changed anytime in Settings.</p>
@@ -2078,7 +2290,7 @@
 <dialog id="deleteProfileDialog" class="apple-dialog" aria-labelledby="delProfTitle">
   <form method="dialog">
     <h2 id="delProfTitle">Delete this profile?</h2>
-    <p id="delProfDesc" class="helper-text" style="margin-bottom:12px;"></p>
+    <p id="delProfDesc" class="helper-text mb-3"></p>
     <div class="stack-sm">
       <button id="delProfBackupFirstBtn" type="button" class="btn btn-pill btn-sm btn-full">Export Backup (.stbackup) First</button>
       <label class="field">Type profile name to confirm<input id="delProfConfirmInput" type="text" autocomplete="off"></label>
@@ -2093,7 +2305,7 @@
 <dialog id="ytCreateDiscoveredDialog" class="apple-dialog" aria-labelledby="ytDiscDlgTitle">
   <form method="dialog">
     <h2 id="ytDiscDlgTitle">Create Detected YouTube Tier</h2>
-    <p class="helper-text" style="margin-bottom:12px;">Exact payload name captured from YouTube so future events match 100% automatically.</p>
+    <p class="helper-text mb-3">Exact payload name captured from YouTube so future events match 100% automatically.</p>
     <div class="stack-sm">
       <label class="field">Exact Level Name<input id="ytDiscCreateName" type="text" maxlength="60"></label>
       <div class="row-2">
@@ -2101,7 +2313,7 @@
         <label class="field">Minutes<input id="ytDiscCreateMin" type="number" min="0" value="15"></label>
       </div>
       <label class="field">Credit Mode<select id="ytDiscCreateMode"><option value="fixed_time">Fixed Minutes</option><option value="follow_tiers">Follow Tiers</option></select></label>
-      <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;"><input id="ytDiscCreateRetro" type="checkbox" checked> Retroactively fix Finance &amp; add missing timer time</label>
+      <label class="check-inline-xs-plain"><input id="ytDiscCreateRetro" type="checkbox" checked> Retroactively fix Finance &amp; add missing timer time</label>
     </div>
     <menu>
       <button value="cancel" formnovalidate class="btn btn-pill btn-sm" data-i18n="common.cancel">Cancel</button>
@@ -2117,6 +2329,21 @@
     <menu>
       <button value="cancel" formnovalidate class="btn btn-pill btn-sm" data-i18n="common.cancel">Cancel</button>
       <button id="rstConfirmBtn" value="confirm" class="btn btn-danger btn-pill btn-sm" data-i18n="timer.reset">Reset</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="confirmActionDialog" class="apple-dialog" aria-labelledby="cfmDlgTitle">
+  <form method="dialog">
+    <h2 id="cfmDlgTitle">Confirm action?</h2>
+    <p id="cfmDlgDesc" class="helper-text"></p>
+    <label id="cfmDlgCheckWrap" class="dlg-check-row" hidden>
+      <input id="cfmDlgCheck" type="checkbox">
+      <span id="cfmDlgCheckLabel"></span>
+    </label>
+    <menu>
+      <button value="cancel" formnovalidate class="btn btn-pill btn-sm" data-i18n="common.cancel">Cancel</button>
+      <button id="cfmDlgOkBtn" value="confirm" class="btn btn-danger btn-pill btn-sm">Confirm</button>
     </menu>
   </form>
 </dialog>

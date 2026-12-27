@@ -6,6 +6,7 @@
 
 import { remainingAt, formatSeconds, formatClock } from './timer-client.js';
 import { createTimerLink } from './timer-link.js';
+import { formatClockDisplay, nextClockTickDelayMs, CLOCK_FONT_STACKS } from './clock-format.js';
 import { APP_MARK_SVG, STREAMLABS_GUIDE_SVG, OBS_GUIDE_SVG, OBS_DOCK_GUIDE_SVG } from './illustrations.js';
 import {
   LANGUAGE_META, setLanguage, getLanguage, setBaseCurrency, getCurrency,
@@ -49,7 +50,7 @@ const LANG_DEFAULT_CURRENCY = {
 };
 const QUICK_CURRENCY_PILLS = ['USD', 'IDR', 'JPY', 'KRW', 'EUR', 'GBP', 'BRL', 'SGD'];
 
-const AVATAR_COLORS = ['#0071e3', '#1d1d1f', '#34c759', '#ff9500', '#af52de', '#ff2d55', '#0a84ff', '#5856d6'];
+const AVATAR_COLORS = ['#0071e3', '#636366', '#34c759', '#ff9500', '#af52de', '#ff2d55', '#30b0c7', '#5856d6'];
 
 // -------------------------------------------------- App State ---------------
 
@@ -77,8 +78,13 @@ let obsRevealed = false;
 let obsGoalRevealed = false;
 let obsMsRevealed = false;
 let obsDockRevealed = false;
+let obsClockRevealed = false;
+const whRevealed = new Set();
 let overlayDirty = false;
+let clockOverlayDirty = false;
 let overlaySaveTimer = null;
+let clockOverlaySaveTimer = null;
+let clockPreviewTimer = null;
 let rulesSaveTimer = null;
 let goalSaveTimer = null;
 let goalsList = [];
@@ -120,6 +126,41 @@ function showToast(msg, durationMs = 3200) {
   toastTimer = setTimeout(() => { toastTimer = null; el.classList.remove('toast-visible'); }, durationMs);
 }
 
+function openConfirmDialog({ title, desc, confirmLabel = 'Confirm', danger = true, checkLabel = '', checkDefault = false } = {}) {
+  const dlg = $('confirmActionDialog');
+  if (!dlg) return Promise.resolve({ confirmed: false, checked: false });
+  $('cfmDlgTitle').textContent = title || 'Confirm action?';
+  $('cfmDlgDesc').textContent = desc || '';
+  const okBtn = $('cfmDlgOkBtn');
+  okBtn.textContent = confirmLabel;
+  okBtn.className = danger ? 'btn btn-danger btn-pill btn-sm' : 'btn btn-primary btn-pill btn-sm';
+  const chkWrap = $('cfmDlgCheckWrap');
+  const chk = $('cfmDlgCheck');
+  if (checkLabel) {
+    chkWrap.hidden = false;
+    $('cfmDlgCheckLabel').textContent = checkLabel;
+    chk.checked = Boolean(checkDefault);
+  } else {
+    chkWrap.hidden = true;
+    chk.checked = false;
+  }
+  dlg.returnValue = '';
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => {
+      resolve({ confirmed: dlg.returnValue === 'confirm', checked: Boolean(chk.checked) });
+    }, { once: true });
+    dlg.showModal();
+  });
+}
+
+function bindEnter(id, fn) {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); fn(); }
+  });
+}
+
 async function api(url, { method = 'GET', body = null } = {}) {
   const init = { method, headers: { accept: 'application/json' }, cache: 'no-store' };
   if (body !== null) {
@@ -130,6 +171,13 @@ async function api(url, { method = 'GET', body = null } = {}) {
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
   return { ok: res.ok, status: res.status, data, res };
+}
+
+function formatHotkeyDisplay(raw) {
+  return String(raw || '').replace(/CommandOrControl/gi, 'Ctrl').replace(/\+/g, '+');
+}
+function normalizeHotkeyForSave(val) {
+  return String(val || '').trim().replace(/\s*\+\s*/g, '+').replace(/\bCtrl\b/gi, 'CommandOrControl');
 }
 
 function fmtDuration(ms) {
@@ -165,13 +213,14 @@ function applyAppearance(mode = 'system', animate = false) {
   const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   try { localStorage.setItem('st_appearance', mode); } catch { /* ignore */ }
   if (animate) {
-    document.documentElement.classList.add('theme-switching');
-    setTimeout(() => document.documentElement.classList.remove('theme-switching'), 260);
+    document.documentElement.classList.add('no-transition');
+  } else {
+    document.documentElement.classList.add('no-transition');
   }
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelectorAll('[data-theme-choice]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.themeChoice === mode);
-  });
+  syncTabAria('[data-theme-choice]', (b) => b.dataset.themeChoice === mode);
+  void document.documentElement.offsetHeight;
+  requestAnimationFrame(() => document.documentElement.classList.remove('no-transition'));
   if (window.__TAURI_INTERNALS__?.invoke) {
     window.__TAURI_INTERNALS__.invoke('set_window_theme', { dark }).catch(() => {});
   }
@@ -311,10 +360,11 @@ function initDesktopTitlebar() {
 // -------------------------------------------------- Sliding Apple Nav Thumb -
 
 function updateNavThumb(instant = false) {
-  const nav = $('mainNav');
   const thumb = $('navThumb');
-  const activeBtn = nav.querySelector('.nav-btn.active');
-  if (!activeBtn || !thumb) return;
+  if (!thumb) return;
+  const nav = $('mainNav');
+  const activeBtn = nav?.querySelector('.nav-btn.active');
+  if (!activeBtn) return;
   if (instant) thumb.style.transition = 'none';
   thumb.style.width = `${activeBtn.offsetWidth}px`;
   thumb.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
@@ -326,11 +376,22 @@ function updateNavThumb(instant = false) {
 
 window.addEventListener('resize', () => updateNavThumb(true));
 
+function syncTabAria(selector, isActiveFn) {
+  document.querySelectorAll(selector).forEach((x) => {
+    const on = Boolean(isActiveFn(x));
+    x.classList.toggle('active', on);
+    if (x.getAttribute('role') === 'tab') {
+      x.setAttribute('aria-selected', String(on));
+      x.setAttribute('tabindex', on ? '0' : '-1');
+    } else if (x.hasAttribute('aria-pressed')) {
+      x.setAttribute('aria-pressed', String(on));
+    }
+  });
+}
+
 function switchTimerTab(tabId = 'controls') {
   activeTimerTab = tabId;
-  document.querySelectorAll('[data-timer-tab]').forEach((x) => {
-    x.classList.toggle('active', x.dataset.timerTab === tabId);
-  });
+  syncTabAria('[data-timer-tab]', (x) => x.dataset.timerTab === tabId);
   $('timerPanelControls').hidden = tabId !== 'controls';
   $('timerPanelTiers').hidden = tabId !== 'tiers';
   $('timerPanelTriggers').hidden = tabId !== 'triggers';
@@ -350,6 +411,8 @@ function switchView(viewId) {
   });
   updateNavThumb(false);
   window.scrollTo({ top: 0, behavior: 'instant' });
+  const activeViewEl = $(`view-${viewId}`);
+  activeViewEl?.querySelectorAll('.view-scroll, .pane').forEach((sc) => { sc.scrollTop = 0; });
 
   if (viewId === 'home') loadHome();
   else if (viewId === 'timer') { loadRules(); loadOverlay(); }
@@ -357,34 +420,34 @@ function switchView(viewId) {
   else if (viewId === 'alerts') { loadAlerts(); switchAlertTab(activeAlertTab); }
   else if (viewId === 'donations') loadDonations();
   else if (viewId === 'finance') loadFinance();
-  else if (viewId === 'overlay') { loadOverlay(); loadGoals(); loadAlerts(); renderObsDockPanel(); }
+  else if (viewId === 'overlay') { loadOverlay(); loadGoals(); loadAlerts(); renderObsDockPanel(); if (activeObsTab === 'clock') startClockPreviewTick(); }
   else if (viewId === 'integrations') loadIntegrations();
   else if (viewId === 'settings') renderFxRatesList();
+  if (viewId !== 'overlay') stopClockPreviewTick();
   renderMiniPlayer();
 }
 
 function switchGoalTab(tabId = 'progress') {
   activeGoalTab = tabId;
-  document.querySelectorAll('[data-goal-tab]').forEach((x) => {
-    x.classList.toggle('active', x.dataset.goalTab === tabId);
-  });
+  syncTabAria('[data-goal-tab]', (x) => x.dataset.goalTab === tabId);
   $('goalPanelProgress').hidden = tabId !== 'progress';
   $('goalPanelMilestones').hidden = tabId !== 'milestones';
 }
 
 function switchObsTab(tabId = 'timer') {
   activeObsTab = tabId;
-  document.querySelectorAll('[data-obs-tab]').forEach((x) => {
-    x.classList.toggle('active', x.dataset.obsTab === tabId);
-  });
+  syncTabAria('[data-obs-tab]', (x) => x.dataset.obsTab === tabId);
   $('obsPanelTimer').hidden = tabId !== 'timer';
   $('obsPanelGoal').hidden = tabId !== 'goal';
   $('obsPanelMilestones').hidden = tabId !== 'milestones';
   $('obsPanelDock').hidden = tabId !== 'dock';
   $('obsPanelAlerts').hidden = tabId !== 'alerts';
+  if ($('obsPanelClock')) $('obsPanelClock').hidden = tabId !== 'clock';
   if (tabId === 'alerts') renderObsAlertsPanel();
   if (tabId === 'goal' || tabId === 'milestones') renderObsGoalAndMsPreviews();
   else if (tabId === 'dock') renderObsDockPanel();
+  if (tabId === 'clock') startClockPreviewTick();
+  else stopClockPreviewTick();
 }
 
 // -------------------------------------------------- 6-Step Setup Assistant --
@@ -817,7 +880,42 @@ async function hydrateActiveWorkspace() {
     return;
   }
 
+  const prevProfId = activeProfile?.id || '';
   activeProfile = bootData.activeProfile;
+  if (prevProfId && prevProfId !== activeProfile.id) {
+    finScope = 'current';
+    selectedGoalId = '';
+    donoSelected.clear();
+    donoSelectMode = false;
+    overlayDirty = false;
+    alertsQ = null;
+    obsRevealed = false;
+    obsGoalRevealed = false;
+    obsMsRevealed = false;
+    obsDockRevealed = false;
+    obsClockRevealed = false;
+    obsAlertsRevealed = false;
+    whRevealed.clear();
+    if ($('finScopeSel')) $('finScopeSel').value = 'current';
+    if ($('finLdSess')) $('finLdSess').value = 'current';
+    if ($('finSearch')) $('finSearch').value = '';
+    if ($('finMinGross')) $('finMinGross').value = '';
+    if ($('finFromDt')) $('finFromDt').value = '';
+    if ($('finToDt')) $('finToDt').value = '';
+    if ($('fxSearchIn')) $('fxSearchIn').value = '';
+    if ($('goalFromDate')) $('goalFromDate').value = '';
+    if ($('goalFromTime')) $('goalFromTime').value = '00:00';
+    if ($('donoSearch')) $('donoSearch').value = '';
+    if ($('donoGifter')) $('donoGifter').value = '';
+    if ($('donoAmount')) $('donoAmount').value = '10';
+    if ($('donoMessage')) $('donoMessage').value = '';
+    if ($('alTestUrlIn')) $('alTestUrlIn').value = '';
+    if ($('alNowCard')) $('alNowCard').innerHTML = '<div class="al-now-empty" data-i18n="alerts.waiting">Waiting for the next donation…</div>';
+    if ($('alUpNextList')) $('alUpNextList').replaceChildren();
+    if ($('alUpNextCount')) $('alUpNextCount').textContent = '0';
+    if ($('obsDockLiveFrame')) $('obsDockLiveFrame').removeAttribute('src');
+    renderMiniPlayer();
+  }
   if (!activeProfile.payoutCurrency) finDisplayMode = 'base';
   setBaseCurrency(activeProfile.baseCurrency);
   setLanguage(activeProfile.language);
@@ -837,9 +935,9 @@ async function hydrateActiveWorkspace() {
   populateCurrencySelect($('setBaseCurSelect'), activeProfile.baseCurrency, false);
   populatePayoutCurrencySelect($('setPayoutCurSelect'), activeProfile.baseCurrency, activeProfile.payoutCurrency);
   populateLanguageSelect($('setLangSelect'), activeProfile.language);
-  $('hkToggle').value = bootData.hotkeys?.toggle || 'CommandOrControl+Shift+Space';
-  $('hkAdd1').value = bootData.hotkeys?.add1m || 'CommandOrControl+Shift+Up';
-  $('hkAdd5').value = bootData.hotkeys?.add5m || 'CommandOrControl+Shift+Right';
+  $('hkToggle').value = formatHotkeyDisplay(bootData.hotkeys?.toggle || 'CommandOrControl+Shift+Space');
+  $('hkAdd1').value = formatHotkeyDisplay(bootData.hotkeys?.add1m || 'CommandOrControl+Shift+Up');
+  $('hkAdd5').value = formatHotkeyDisplay(bootData.hotkeys?.add5m || 'CommandOrControl+Shift+Right');
   $('setCloseToTrayChk').checked = Boolean(bootData.closeToTray);
   if (bootData.updates) {
     renderUpdateStatus(bootData.updates);
@@ -884,7 +982,11 @@ async function hydrateActiveWorkspace() {
           renderHomeGoalPulse(goalsList);
         }
       },
-      onAlerts: (q) => { ingestAlertsQueue(q); renderAlertsQueue(); },
+      onAlerts: (q) => {
+        if (q?.profileId && activeProfile?.id && q.profileId !== activeProfile.id) return;
+        ingestAlertsQueue(q);
+        renderAlertsQueue();
+      },
       onAlertsConfig: (cfg) => {
         if (!cfg || alertSaveTimer) return;
         alertsCfg = cfg;
@@ -960,19 +1062,39 @@ async function loadHome() {
   const cur = h.profile.baseCurrency;
   if (Array.isArray(h.unmatchedYoutubeLevels)) renderUnmatchedYoutubeUi(h.unmatchedYoutubeLevels);
 
-  $('homeObsCount').textContent = `OBS Overlay: ${h.clients.obs} connected`;
-  $('obsConnBadge').textContent = `${h.clients.obs} source${h.clients.obs === 1 ? '' : 's'}`;
+  $('homeObsCount').textContent = t('home.obsConnected', { n: h.clients.obs });
+  if ($('obsConnBadge')) {
+    const hasObs = h.clients.obs > 0;
+    $('obsConnBadge').hidden = !hasObs;
+    if (hasObs) {
+      $('obsConnBadge').textContent = `${h.clients.obs} live`;
+      $('obsConnBadge').className = 'pill pill-ok';
+    }
+  }
   const bw = h.clients.byWidget || {};
   if ($('obsDotTimer')) $('obsDotTimer').hidden = !(bw.timer > 0);
   if ($('obsDotGoal')) $('obsDotGoal').hidden = !(bw.goal > 0);
   if ($('obsDotMilestones')) $('obsDotMilestones').hidden = !(bw.milestones > 0);
   if ($('obsDotDock')) $('obsDotDock').hidden = !(bw.dock > 0);
+  if ($('obsDotClock')) $('obsDotClock').hidden = !(bw.clock > 0);
   if ($('obsDotAlerts')) $('obsDotAlerts').hidden = !((bw.alerts || 0) + (bw.mediashare || 0) > 0);
-  if ($('obsDockConnBadge')) {
-    $('obsDockConnBadge').textContent = bw.dock > 0 ? `${bw.dock} docked live` : 'Ready';
-    $('obsDockConnBadge').className = bw.dock > 0 ? 'pill pill-ok' : 'pill';
+  if ($('obsClockConnBadge')) {
+    const live = bw.clock > 0;
+    $('obsClockConnBadge').hidden = !live;
+    if (live) {
+      $('obsClockConnBadge').textContent = `${bw.clock} live`;
+      $('obsClockConnBadge').className = 'pill pill-ok';
+    }
   }
-  $('homeQaRushSub').textContent = h.overlay.rushOn ? `Active Lv.${h.overlay.rushLv}` : 'Inactive';
+  if ($('obsDockConnBadge')) {
+    const live = bw.dock > 0;
+    $('obsDockConnBadge').hidden = !live;
+    if (live) {
+      $('obsDockConnBadge').textContent = `${bw.dock} live`;
+      $('obsDockConnBadge').className = 'pill pill-ok';
+    }
+  }
+  $('homeQaRushSub').textContent = h.overlay.rushOn ? t('home.rushActiveLv', { lv: h.overlay.rushLv }) : t('home.rushInactive');
   if (Array.isArray(h.goals)) {
     goalsList = h.goals;
     renderHomeGoalPulse(goalsList);
@@ -984,43 +1106,49 @@ async function loadHome() {
   const sl = h.sockets.streamlabs;
   const checks = [
     {
-      label: 'Streamlabs Socket API',
+      key: 'streamlabs',
+      label: t('home.chkStreamlabs'),
       status: sl.status === 'connected' ? 'ok' : (sl.hasToken ? 'warn' : 'off'),
-      detail: sl.status === 'connected' ? 'Connected' : (sl.hasToken ? sl.status : 'Token needed'),
-      goto: 'integrations',
+      detail: sl.status === 'connected' ? t('home.chkConnected') : (sl.hasToken ? sl.status : t('home.chkTokenNeeded')),
+      onClick: () => { switchView('integrations'); document.querySelector('[data-integ-tab="sockets"]')?.click(); },
     },
     {
-      label: 'OBS Browser Source',
+      key: 'obs',
+      label: t('home.chkObs'),
       status: h.clients.obs > 0 ? 'ok' : 'warn',
-      detail: h.clients.obs > 0 ? `${h.clients.obs} live` : 'Not attached yet',
-      goto: 'overlay',
+      detail: h.clients.obs > 0 ? t('home.chkObsLiveFmt', { n: h.clients.obs }) : t('home.chkObsNone'),
+      onClick: () => { switchView('overlay'); switchObsTab('timer'); },
     },
     {
-      label: 'Live Exchange Rates (FX)',
+      key: 'fx',
+      label: t('home.chkFx'),
       status: h.fx.lastUpdatedAtMs > 0 ? 'ok' : 'warn',
-      detail: h.fx.lastUpdatedAtMs > 0 ? `${h.fx.currencyCount} live (${h.fx.provider})` : 'Baseline',
-      goto: 'settings',
+      detail: h.fx.lastUpdatedAtMs > 0 ? `${h.fx.currencyCount} live (${h.fx.provider})` : t('home.chkFxBaseline'),
+      onClick: () => { switchView('settings'); document.querySelector('[data-set-tab="currency"]')?.click(); },
     },
     {
-      label: 'Alerts & Media Queue',
+      key: 'alerts',
+      label: t('home.chkAlerts'),
       status: h.alerts && !h.alerts.paused ? 'ok' : 'warn',
-      detail: h.alerts ? `${h.alerts.paused ? 'Paused' : 'Active'} · ${h.alerts.pendingCount} queued` : 'Ready',
-      goto: 'alerts',
+      detail: h.alerts ? `${h.alerts.paused ? t('alerts.paused') : t('alerts.active')} · ${t('alerts.queuedFmt', { n: h.alerts.pendingCount })}` : t('status.live'),
+      onClick: () => { switchView('alerts'); switchAlertTab('queue'); },
     },
     {
-      label: 'Webhook Relay',
+      key: 'relay',
+      label: t('home.chkRelay'),
       status: h.tunnel.status === 'active' ? 'ok' : (h.tunnel.mode === 'relay' ? 'warn' : 'off'),
       detail: h.tunnel.mode === 'relay'
-        ? (h.tunnel.status === 'active' ? 'Permanent HTTPS' : 'Connecting…')
-        : (h.tunnel.status === 'active' ? 'HTTPS Active' : 'Off (optional)'),
-      goto: 'integrations',
+        ? (h.tunnel.status === 'active' ? 'Permanent HTTPS' : t('home.chkRelayConnecting'))
+        : (h.tunnel.status === 'active' ? 'HTTPS Active' : t('home.chkRelayOff')),
+      onClick: () => { switchView('integrations'); document.querySelector('[data-integ-tab="webhooks"]')?.click(); },
     },
   ];
   if (Array.isArray(h.unmatchedYoutubeLevels) && h.unmatchedYoutubeLevels.length > 0) {
     checks.push({
-      label: 'YouTube Membership Tiers',
+      key: 'yt',
+      label: t('home.chkYtTiers'),
       status: 'warn',
-      detail: `${h.unmatchedYoutubeLevels.length} level(s) need mapping`,
+      detail: t('home.chkYtNeedMap', { n: h.unmatchedYoutubeLevels.length }),
       onClick: openYoutubeCatalogSettings,
     });
   }
@@ -1028,7 +1156,8 @@ async function loadHome() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'check-row';
-    b.innerHTML = `<span class="check-left"><span class="check-dot ${c.status}"></span>${c.label}</span><span class="check-right">${c.detail}</span>`;
+    b.dataset.check = c.key;
+    b.innerHTML = `<span class="check-left"><span class="check-dot ${c.status}"></span>${c.label}</span><span class="check-right">${c.detail}<span class="row-chev" aria-hidden="true">›</span></span>`;
     b.addEventListener('click', () => (c.onClick ? c.onClick() : switchView(c.goto)));
     list.append(b);
   }
@@ -1045,7 +1174,11 @@ async function loadHome() {
       activePayEl.hidden = true;
     }
   }
-  $('homeActiveSub').textContent = `Gross ${fmtMoney(h.activeIncome.grossAmount, cur)} · ${h.activeIncome.txCount} tx · ${h.activeIncome.effectiveFeePct}% cut`;
+  $('homeActiveSub').textContent = t('home.activeSubFmt', {
+    gross: fmtMoney(h.activeIncome.grossAmount, cur),
+    tx: h.activeIncome.txCount,
+    pct: h.activeIncome.effectiveFeePct,
+  });
   const prevPayEl = $('homePrevPayout');
   if (h.lastArchivedSession) {
     $('homePrevLabel').textContent = h.lastArchivedSession.label;
@@ -1060,7 +1193,7 @@ async function loadHome() {
       }
     }
   } else {
-    $('homePrevLabel').textContent = 'No archived cycle yet';
+    $('homePrevLabel').textContent = t('home.noArchived');
     $('homePrevNet').textContent = '-';
     if (prevPayEl) {
       prevPayEl.textContent = '';
@@ -1082,19 +1215,57 @@ async function loadHome() {
   for (const d of h.recentDonations.slice(0, 4)) {
     const card = document.createElement('div');
     card.className = 'act-pill-card';
-    card.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d.gifterName}</strong>
-        <span class="text-accent" style="font-family:var(--font-mono);font-size:11.5px;">+${fmtDuration(d.creditMs)}</span>
-      </div>
-      <div style="font-family:var(--font-mono);font-size:12.5px;font-weight:600;">${fmtMoney(d.grossAmount, cur)}</div>
-      <div style="font-size:11px;color:var(--muted);">${d.provider} · ${fmtDateTime(d.appliedAtMs)}</div>
-    `;
+    const left = document.createElement('div');
+    const nameEl = document.createElement('strong');
+    nameEl.textContent = d.gifterName;
+    nameEl.style.fontSize = '13px';
+    const metaEl = document.createElement('div');
+    metaEl.className = 'helper-text';
+    metaEl.textContent = `${d.provider} · ${fmtDateTime(d.appliedAtMs)}`;
+    left.append(nameEl, metaEl);
+    const durEl = document.createElement('span');
+    durEl.className = 'text-accent font-mono';
+    durEl.textContent = `+${fmtDuration(d.creditMs)}`;
+    const amtEl = document.createElement('strong');
+    amtEl.className = 'font-mono';
+    amtEl.textContent = fmtMoney(d.grossAmount, cur);
+    card.append(left, durEl, amtEl);
     strip.append(card);
   }
 }
 
 // -------------------------------------------------- Donations ---------------
+
+function updateDonoPreviewPill() {
+  const pill = $('donoPreviewPill');
+  if (!pill) return;
+  const src = $('donoSource')?.value || 'Manual';
+  if (src === 'twitch_prime') { pill.textContent = 'Prime'; return; }
+  if (src === 'yt_member' || src === 'yt_gift_member' || src === 'twitch_sub' || src === 'twitch_gift_sub' || src === 'yt_jewels' || src === 'twitch_bits') {
+    pill.textContent = 'Auto';
+    return;
+  }
+  const amt = Number($('donoAmount')?.value);
+  const selCur = $('donoCurrency')?.value || getCurrency();
+  const baseCur = getCurrency();
+  if (!Number.isFinite(amt) || amt <= 0) { pill.textContent = '+00:00:00'; return; }
+  let baseAmt = amt;
+  if (selCur !== baseCur && bootData?.fx?.ratesPerUsd) {
+    const r = bootData.fx.ratesPerUsd;
+    const fromRate = Number(r[selCur]) || 0;
+    const toRate = Number(r[baseCur]) || 0;
+    if (fromRate > 0 && toRate > 0) baseAmt = (amt / fromRate) * toRate;
+  }
+  const tiers = draftRules?.tiers || rulesData?.tiers || [];
+  const mode = draftRules?.mode || rulesData?.mode || 'threshold';
+  const ms = computeSampleCreditMs(baseAmt, mode, tiers);
+  pill.textContent = ms > 0 ? `+${fmtDuration(ms)}` : '+0s';
+  const hint = $('donoModeHintText');
+  if (hint) {
+    const cutNote = src === 'SuperChat' ? 'YouTube 30% cut · ' : (src === 'Manual' ? '0% cut · ' : '');
+    hint.textContent = `${cutNote}${mode === 'greedy' ? 'Stack multiples' : 'Threshold (highest tier)'}`;
+  }
+}
 
 function syncDonoFormMode() {
   const src = $('donoSource').value;
@@ -1111,7 +1282,7 @@ function syncDonoFormMode() {
   $('donoTwQtyWrap').hidden = src !== 'twitch_gift_sub';
   $('donoUnitsWrap').hidden = !isUnits;
   if (isUnits) $('donoUnitsLbl').textContent = src === 'yt_jewels' ? 'Jewels Count' : 'Bits Count';
-  $('donoPreviewPill').textContent = isPrime ? 'Prime' : (isCash ? $('donoCurrency').value || getCurrency() : 'Auto');
+  updateDonoPreviewPill();
 }
 
 async function loadDonations() {
@@ -1126,9 +1297,10 @@ async function loadDonations() {
   $('statGross').textContent = fmtMoney(s.totalGross, cur);
   $('statAdded').textContent = addedTxt;
   $('statCount').textContent = String(s.totalCount);
-  $('donoChipGross').textContent = fmtMoney(s.totalGross, cur);
-  $('donoChipAdded').textContent = addedTxt;
+  $('donoChipGross').textContent = `Gross ${fmtMoney(s.totalGross, cur)}`;
+  $('donoChipAdded').textContent = `Added ${addedTxt}`;
   $('obsPrevTot').textContent = `${(overlayCfg.totalName || 'Total Added').toUpperCase()} · ${addedTxt}`;
+  updateDonoPreviewPill();
   renderDonationsTable();
 }
 
@@ -1161,7 +1333,7 @@ function renderDonationsTable() {
       ${donoSelectMode ? `<td><input type="checkbox" data-sel-dono="${d.eventId}" ${donoSelected.has(d.eventId) ? 'checked' : ''} aria-label="Select ${d.gifterName}"></td>` : ''}
       <td>${fmtDateTime(d.appliedAtMs)}</td>
       <td><strong>${escHtml(d.gifterName)}</strong></td>
-      <td><span class="pill">${escHtml(d.provider)}${d.tierOrLevel ? ` · ${escHtml(d.tierOrLevel)}` : ''}</span>${unmBadge}</td>
+      <td><span class="text-muted-sm">${escHtml(d.provider)}${d.tierOrLevel ? ` · ${escHtml(d.tierOrLevel)}` : ''}</span>${unmBadge}</td>
       <td class="num">${fmtMoney(d.grossAmount, cur)}${origSub}</td>
       <td class="num text-accent">+${fmtDuration(d.creditMs)}</td>
       <td class="num"><button type="button" class="btn btn-link" style="color:var(--danger);" data-del-dono="${d.eventId}">Remove</button></td>
@@ -1232,14 +1404,17 @@ async function loadFinance() {
 }
 
 function pairMoney(baseAmt, payoutAmt, baseCur, payoutCur, neg = false) {
-  const prefix = neg ? '-' : '';
-  if (!payoutCur || payoutAmt === null || payoutAmt === undefined) {
-    return { main: `${prefix}${fmtMoney(baseAmt, baseCur)}`, sub: '' };
+  const clean = (v) => (Math.abs(Number(v) || 0) < 0.0001 ? 0 : Number(v));
+  const prefix = neg && clean(baseAmt) > 0 ? '-' : '';
+  const payVal = payoutAmt !== null && payoutAmt !== undefined ? clean(payoutAmt) : null;
+  const payPrefix = neg && payVal !== null && payVal > 0 ? '-' : '';
+  if (!payoutCur || payVal === null) {
+    return { main: `${prefix}${fmtMoney(clean(baseAmt), baseCur)}`, sub: '' };
   }
   if (finDisplayMode === 'payout') {
-    return { main: `${prefix}${fmtMoney(payoutAmt, payoutCur)}`, sub: `Base ${prefix}${fmtMoney(baseAmt, baseCur)}` };
+    return { main: `${payPrefix}${fmtMoney(payVal, payoutCur)}`, sub: `Base ${prefix}${fmtMoney(clean(baseAmt), baseCur)}` };
   }
-  return { main: `${prefix}${fmtMoney(baseAmt, baseCur)}`, sub: `≈ ${prefix}${fmtMoney(payoutAmt, payoutCur)}` };
+  return { main: `${prefix}${fmtMoney(clean(baseAmt), baseCur)}`, sub: `≈ ${payPrefix}${fmtMoney(payVal, payoutCur)}` };
 }
 
 function renderFinanceOverview(ov) {
@@ -1262,7 +1437,9 @@ function renderFinanceOverview(ov) {
 
   $('finScopeMeta').textContent = ov.scope.sessionId === 'all'
     ? `All ${ov.sessions.length} cycles combined`
-    : (ov.scope.isActive ? `Active · Started ${fmtDateTime(ov.scope.startedAtMs)}` : `Archived · ${fmtDateTime(ov.scope.startedAtMs)} → ${fmtDateTime(ov.scope.endedAtMs)}`);
+    : (ov.scope.isActive
+      ? (ov.scope.startedAtMs > 0 ? `Active · Started ${fmtDateTime(ov.scope.startedAtMs)}` : 'Active')
+      : `Archived · ${fmtDateTime(ov.scope.startedAtMs)} → ${fmtDateTime(ov.scope.endedAtMs)}`);
 
   const setKpi = (valId, payId, baseAmt, payAmt, neg = false) => {
     const p = pairMoney(baseAmt, payAmt, cur, pCur, neg);
@@ -1282,18 +1459,33 @@ function renderFinanceOverview(ov) {
   setKpi('finKpiAvg', 'finKpiAvgPayout', s.avgNet, sp?.avgNet, false);
   $('finKpiAvgSub').textContent = `Avg Gross ${pCur && finDisplayMode === 'payout' ? fmtMoney(sp.avgGross, pCur) : fmtMoney(s.avgGross, cur)}`;
 
-  $('finCutBadge').textContent = `${s.effectiveFeePct}% cut`;
+  const hasCut = Number(s.effectiveFeePct) > 0;
+  $('finCutBadge').hidden = !hasCut;
+  if (hasCut) $('finCutBadge').textContent = `${s.effectiveFeePct}% cut`;
   const usePayout = Boolean(pCur && finDisplayMode === 'payout');
   const dCur = usePayout ? pCur : cur;
   const ds = usePayout ? sp : s;
-  $('finBrkPlat').textContent = `-${fmtMoney(ds.platformFee, dCur)}`;
-  $('finBrkPay').textContent = `-${fmtMoney(ds.paymentFee, dCur)}`;
-  $('finBrkFix').textContent = `-${fmtMoney(ds.fixedFee, dCur)}`;
-  $('finBrkTax').textContent = `-${fmtMoney(ds.taxReserve, dCur)}`;
+  const fmtDeduct = (val) => {
+    const n = Math.abs(Number(val) || 0) < 0.0001 ? 0 : Number(val);
+    return n > 0 ? `-${fmtMoney(n, dCur)}` : fmtMoney(0, dCur);
+  };
+  const setDedRow = (id, val) => {
+    const el = $(id);
+    const n = Math.abs(Number(val) || 0) < 0.0001 ? 0 : Number(val);
+    el.textContent = fmtDeduct(val);
+    el.className = n > 0 ? 'text-neg font-mono' : 'font-mono';
+  };
+  setDedRow('finBrkPlat', ds.platformFee);
+  setDedRow('finBrkPay', ds.paymentFee);
+  setDedRow('finBrkFix', ds.fixedFee);
+  setDedRow('finBrkTax', ds.taxReserve);
+  $('finKpiDeduct').className = (Math.abs(Number(s.totalDeductions) || 0) > 0.0001) ? 'fin-kpi-val text-neg' : 'fin-kpi-val';
   const netPair = pairMoney(s.netAmount, sp?.netAmount, cur, pCur, false);
   $('finBrkNet').textContent = netPair.sub ? `${netPair.main} (${netPair.sub})` : netPair.main;
 
-  if (s.grossAmount > 0) {
+  const splitBar = document.querySelector('.fin-split-bar');
+  if (splitBar) splitBar.hidden = !(Number(s.totalDeductions) > 0.0001);
+  if (s.grossAmount > 0 && Number(s.totalDeductions) > 0.0001) {
     $('finBarNet').style.width = `${(s.netAmount / s.grossAmount) * 100}%`;
     $('finBarPlat').style.width = `${(s.platformFee / s.grossAmount) * 100}%`;
     $('finBarPay').style.width = `${((s.paymentFee + s.fixedFee) / s.grossAmount) * 100}%`;
@@ -1320,7 +1512,7 @@ function renderFinanceOverview(ov) {
       <td><strong>${ch.channelLabel}</strong><span class="amt-sub">${ch.platformFeePct}% plat · ${ch.paymentFeePct}% pay</span></td>
       <td class="num">${ch.txCount}</td>
       <td class="num">${chGross.main}</td>
-      <td class="num text-neg">${chDed.main}<span class="amt-sub">${ch.effectiveFeePct}%</span></td>
+      <td class="num${Math.abs(Number(ch.totalDeductions) || 0) > 0.0001 ? ' text-neg' : ''}">${chDed.main}<span class="amt-sub">${ch.effectiveFeePct}%</span></td>
       <td class="num"><strong>${chNet.main}</strong>${chNet.sub ? `<span class="amt-sub">${chNet.sub}</span>` : ''}</td>
     `;
     body.append(tr);
@@ -1442,7 +1634,7 @@ function updateFinFormulaSim() {
   const tax = (cfg.taxBasis === 'gross' ? gross : Math.max(0, gross - pre)) * (cfg.taxReservePct / 100);
   const tot = Math.min(gross, pre + tax);
   const net = Math.max(0, gross - tot);
-  $('finFormulaBox').textContent = `${fmtMoney(gross, cur)} - Platform ${fmtMoney(plat, cur)} (${ch.platformFeePct}%) - Pay ${fmtMoney(pay + fix, cur)} - Tax ${fmtMoney(tax, cur)} (${cfg.taxReservePct}%) = Net ${fmtMoney(net, cur)}`;
+  $('finFormulaBox').textContent = `Gross ${fmtMoney(gross, cur)}\n− Platform ${fmtMoney(plat, cur)} (${ch.platformFeePct}%)\n− Pay ${fmtMoney(pay + fix, cur)}\n− Tax ${fmtMoney(tax, cur)} (${cfg.taxReservePct}%)\n= Net ${fmtMoney(net, cur)}`;
 }
 
 function openTxInspector(eventId) {
@@ -1660,12 +1852,35 @@ function renderRulesModePreview() {
   }
 }
 
+const savedPillTimers = new Map();
+function flashSavedPill(idOrEl, state) {
+  const el = typeof idOrEl === 'string' ? $(idOrEl) : idOrEl;
+  if (!el) return;
+  const key = el.id || el;
+  if (savedPillTimers.has(key)) {
+    clearTimeout(savedPillTimers.get(key));
+    savedPillTimers.delete(key);
+  }
+  if (state === 'saving') {
+    el.hidden = false;
+    el.className = 'pill';
+    el.textContent = 'Saving…';
+  } else if (state === 'saved') {
+    el.hidden = false;
+    el.className = 'pill pill-ok';
+    el.textContent = 'Saved';
+    savedPillTimers.set(key, setTimeout(() => {
+      el.hidden = true;
+      savedPillTimers.delete(key);
+    }, 2200));
+  } else {
+    el.hidden = true;
+  }
+}
+
 function setRulesAutoSavedState(state) {
   for (const id of ['rulesAutoSavedPill', 'triggersAutoSavedPill']) {
-    const el = $(id);
-    if (!el) continue;
-    el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
-    el.textContent = state === 'saving' ? 'Saving…' : 'Auto-saved ✓';
+    flashSavedPill(id, state);
   }
 }
 
@@ -1676,6 +1891,7 @@ function renderRulesUi() {
   $('newTierMinLbl').textContent = `Minimum Gift (${cur})`;
   $('rulesMode').value = draftRules.mode;
   renderRulesModePreview();
+  updateDonoPreviewPill();
   const list = $('rulesTierList');
   list.replaceChildren();
   for (const ti of draftRules.tiers) {
@@ -1704,7 +1920,7 @@ function renderRulesUi() {
     const trigKeys = ['cashTips', 'ytSuperchat', 'ytMember', 'ytGiftMember', 'ytJewels', 'twitchSub', 'twitchPrime', 'twitchGiftSub', 'twitchBits'];
     const onCount = trigKeys.filter((k) => tr[k] !== false).length;
     const tCount = Array.isArray(draftRules.tiers) ? draftRules.tiers.length : 0;
-    summaryEl.textContent = `${tCount} ${tCount === 1 ? 'tier' : 'tiers'} · ${onCount}/${trigKeys.length} triggers`;
+    summaryEl.textContent = `${tCount} ${t(tCount === 1 ? 'timer.tierUnit' : 'timer.tiersUnit', 'tiers')} · ${onCount}/${trigKeys.length} ${t('timer.triggersUnit', 'triggers')}`;
   }
 }
 
@@ -1735,12 +1951,12 @@ function renderCatalogsUi() {
     const card = document.createElement('div');
     card.className = 'yt-level-card';
     card.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:170px;">
-          <input type="text" class="yt-level-name-in" value="${escHtml(l.name)}" maxlength="60" aria-label="YouTube level name" data-yt-idx="${idx}" data-yt-f="name">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <input type="text" class="yt-level-name-in flex-1" value="${escHtml(l.name)}" maxlength="60" aria-label="YouTube level name" data-yt-idx="${idx}" data-yt-f="name">
+        <div class="yt-level-actions">
           ${l.isDefault ? '<span class="pill pill-accent">Default</span>' : `<button type="button" class="btn btn-pill btn-sm" data-yt-default="${idx}">Set Default</button>`}
+          ${totalLevels > 1 ? `<button type="button" class="btn btn-link text-danger" data-rm-yt="${escHtml(l.name)}">Remove</button>` : ''}
         </div>
-        ${totalLevels > 1 ? `<button type="button" class="btn btn-link" style="color:var(--danger);" data-rm-yt="${escHtml(l.name)}">Remove</button>` : ''}
       </div>
       <div class="row-3">
         <label class="field">Price (${cur})<input type="number" min="0" step="any" value="${l.price}" data-yt-idx="${idx}" data-yt-f="price"></label>
@@ -1853,19 +2069,7 @@ function readOverlayFormBody() {
 }
 
 function setOverlaySaveBadge(state) {
-  const el = $('ovSaveStatus');
-  if (!el) return;
-  if (state === 'saving') {
-    el.hidden = false;
-    el.className = 'pill';
-    el.textContent = 'Saving…';
-  } else if (state === 'saved') {
-    el.hidden = false;
-    el.className = 'pill pill-ok';
-    el.textContent = 'Saved ✓';
-  } else {
-    el.hidden = true;
-  }
+  flashSavedPill('ovSaveStatus', state);
 }
 
 async function flushOverlaySave({ showNotice = false } = {}) {
@@ -1895,6 +2099,9 @@ function scheduleOverlayAutoSave() {
 async function flushAllPendingSaves() {
   if (overlayDirty || overlaySaveTimer) {
     await flushOverlaySave({ showNotice: false });
+  }
+  if (clockOverlayDirty || clockOverlaySaveTimer) {
+    await flushClockOverlaySave({ showNotice: false });
   }
   if (rulesSaveTimer) {
     await saveRulesToServer('', true);
@@ -1938,6 +2145,7 @@ function applyObsPreview() {
     $('obsPreviewCard').style.boxShadow = '';
   }
   $('obsUrlBox').textContent = buildObsUrl(!obsRevealed);
+  $('obsUrlBox').classList.toggle('is-revealed', obsRevealed);
   $('obsRevealBtn').textContent = obsRevealed ? 'Hide URL' : 'Show Full URL';
 }
 
@@ -1947,7 +2155,191 @@ async function loadOverlay() {
     overlayCfg = { ...overlayCfg, ...r.data };
     if (!overlayDirty) syncOverlayControls();
     else applyObsPreview();
+    if (!clockOverlayDirty) syncClockOverlayControls();
+    else applyClockObsPreview();
   }
+}
+
+// -------------------------------------------------- Clock Overlay -----------
+
+const CLOCK_PRESET_TZS = new Set([
+  'auto', 'Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura', 'Asia/Singapore',
+  'Asia/Tokyo', 'Asia/Seoul', 'UTC', 'America/New_York', 'America/Los_Angeles', 'Europe/London',
+]);
+
+function buildObsClockUrl(masked = true, { compact = false } = {}) {
+  if (!activeProfile) return '';
+  const tok = masked ? '••••••••' : encodeURIComponent(activeProfile.readToken);
+  const qs = [`profile=${encodeURIComponent(activeProfile.id)}`, `token=${tok}`];
+  if (compact) qs.push('compact=1');
+  return `${window.location.origin}/source/clock?${qs.join('&')}`;
+}
+
+function setClockSaveBadge(state) {
+  const el = $('ocSaveStatus');
+  if (!el) return;
+  if (state === 'saving') {
+    el.hidden = false;
+    el.className = 'pill';
+    el.textContent = 'Saving…';
+  } else if (state === 'saved') {
+    el.hidden = false;
+    el.className = 'pill pill-ok';
+    el.textContent = 'Saved ✓';
+  } else {
+    el.hidden = true;
+  }
+}
+
+function readClockOverlayFormBody() {
+  const rawOp = Number($('ocOpacity')?.value);
+  const opacity = Number.isFinite(rawOp) ? Math.min(100, Math.max(0, Math.round(rawOp))) : 92;
+  const rawScale = Number($('ocScale')?.value);
+  const scale = Number.isFinite(rawScale) ? Math.min(200, Math.max(50, Math.round(rawScale))) : 100;
+  const rawSize = Number($('ocSize')?.value);
+  const fontSize = Number.isFinite(rawSize) ? Math.min(96, Math.max(18, Math.round(rawSize))) : 40;
+  const tzSel = $('ocTz')?.value || 'auto';
+  const timezone = tzSel === 'custom' ? (($('ocTzCustom')?.value || '').trim() || 'auto') : tzSel;
+  return {
+    format: $('ocFormat')?.value === '12h' ? '12h' : '24h',
+    dateFormat: $('ocDateFmt')?.value || 'short',
+    timezone,
+    label: ($('ocLabel')?.value || '').trim().slice(0, 40),
+    showSeconds: Boolean($('ocShowSec')?.checked),
+    showDate: Boolean($('ocShowDate')?.checked),
+    showTimezone: Boolean($('ocShowTz')?.checked),
+    compact: Boolean($('ocCompact')?.checked),
+    bgMode: $('ocBg')?.value || 'transparent',
+    bgColor: $('ocBgColor')?.value || '#00ff00',
+    position: $('ocPos')?.value || 'bottom-left',
+    fontFamily: $('ocFont')?.value || 'mono',
+    fontSize,
+    cardBg: $('ocCardBg')?.value || '#1d1d1f',
+    textColor: $('ocText')?.value || '#ffffff',
+    accentColor: $('ocAccent')?.value || '#2997ff',
+    scale,
+    opacity,
+    showInTimerHud: Boolean($('ocShowInTimerHud')?.checked),
+  };
+}
+
+function syncClockOverlayControls() {
+  if (!$('obsPanelClock')) return;
+  const c = overlayCfg.clock || {};
+  $('ocFormat').value = c.format === '12h' ? '12h' : '24h';
+  $('ocDateFmt').value = c.dateFormat || 'short';
+  const tz = c.timezone || 'auto';
+  if (CLOCK_PRESET_TZS.has(tz)) {
+    $('ocTz').value = tz;
+    $('ocTzCustomWrap').hidden = true;
+  } else {
+    $('ocTz').value = 'custom';
+    $('ocTzCustomWrap').hidden = false;
+    $('ocTzCustom').value = tz;
+  }
+  $('ocLabel').value = c.label || '';
+  $('ocShowSec').checked = c.showSeconds !== false;
+  $('ocShowDate').checked = c.showDate !== false;
+  $('ocShowTz').checked = c.showTimezone !== false;
+  $('ocCompact').checked = Boolean(c.compact);
+  $('ocBg').value = c.bgMode || 'transparent';
+  $('ocBgColor').value = c.bgColor || '#00ff00';
+  $('ocBgColorWrap').hidden = (c.bgMode || 'transparent') !== 'color';
+  $('ocPos').value = c.position || 'bottom-left';
+  $('ocFont').value = c.fontFamily || 'mono';
+  $('ocSize').value = String(c.fontSize || 40);
+  $('ocCardBg').value = c.cardBg || '#1d1d1f';
+  $('ocText').value = c.textColor || '#ffffff';
+  $('ocAccent').value = c.accentColor || '#2997ff';
+  $('ocScale').value = String(c.scale || 100);
+  $('ocOpacity').value = String(c.opacity ?? 92);
+  $('ocShowInTimerHud').checked = Boolean(c.showInTimerHud);
+  applyClockObsPreview();
+}
+
+function applyClockObsPreview() {
+  if (!$('obsPanelClock')) return;
+  const c = readClockOverlayFormBody();
+  $('ocTzCustomWrap').hidden = ($('ocTz')?.value !== 'custom');
+  $('ocBgColorWrap').hidden = c.bgMode !== 'color';
+
+  const stage = $('obsClockStage');
+  stage.dataset.bg = c.bgMode;
+  stage.style.backgroundColor = c.bgMode === 'color' ? c.bgColor : '';
+
+  const card = $('obsClockPreviewCard');
+  card.classList.toggle('is-frameless', c.opacity === 0);
+  card.classList.toggle('is-compact', c.compact);
+  card.style.backgroundColor = c.opacity === 0 ? 'transparent' : hexToRgbaCss(c.cardBg, (c.opacity / 100).toFixed(2));
+  card.style.color = c.textColor;
+  const previewScale = Math.min(1.15, Math.max(0.55, c.scale / 100));
+  card.style.transform = previewScale === 1 ? '' : `scale(${previewScale.toFixed(2)})`;
+
+  const fmt = formatClockDisplay(new Date(), c);
+  $('ocPrevLabel').hidden = !c.label || c.compact;
+  $('ocPrevLabel').textContent = c.label;
+  $('ocPrevLabel').style.color = c.accentColor;
+
+  $('ocPrevTime').textContent = fmt.timeText;
+  $('ocPrevTime').style.fontFamily = CLOCK_FONT_STACKS[c.fontFamily] || CLOCK_FONT_STACKS.mono;
+  $('ocPrevTime').style.fontSize = `${Math.min(46, Math.max(18, Math.round(c.fontSize * 0.78)))}px`;
+  $('ocPrevTime').style.color = c.textColor;
+
+  $('ocPrevPeriod').hidden = !fmt.period;
+  $('ocPrevPeriod').textContent = fmt.period;
+  $('ocPrevPeriod').style.color = c.accentColor;
+
+  const showDate = c.showDate && !c.compact;
+  const showTz = c.showTimezone && Boolean(fmt.tzText);
+  $('ocPrevDate').hidden = !showDate;
+  $('ocPrevDate').textContent = fmt.dateText;
+  $('ocPrevTz').hidden = !showTz;
+  $('ocPrevTz').textContent = fmt.tzText;
+  $('ocPrevTz').style.color = c.accentColor;
+  $('ocPrevTz').style.borderColor = hexToRgbaCss(c.accentColor, 0.35);
+  $('ocPrevMeta').hidden = !showDate && !showTz;
+
+  $('obsClockUrlBox').textContent = buildObsClockUrl(!obsClockRevealed, { compact: c.compact });
+  $('obsClockRevealBtn').textContent = obsClockRevealed ? 'Hide URL' : 'Show Full URL';
+}
+
+function stopClockPreviewTick() {
+  if (clockPreviewTimer) { clearTimeout(clockPreviewTimer); clockPreviewTimer = null; }
+}
+
+function startClockPreviewTick() {
+  stopClockPreviewTick();
+  if (activeView !== 'overlay' || activeObsTab !== 'clock') return;
+  applyClockObsPreview();
+  const showSec = $('ocShowSec') ? $('ocShowSec').checked : true;
+  clockPreviewTimer = setTimeout(() => {
+    clockPreviewTimer = null;
+    startClockPreviewTick();
+  }, nextClockTickDelayMs(Date.now(), showSec));
+}
+
+async function flushClockOverlaySave({ showNotice = false } = {}) {
+  if (clockOverlaySaveTimer) { clearTimeout(clockOverlaySaveTimer); clockOverlaySaveTimer = null; }
+  const clockBody = readClockOverlayFormBody();
+  setClockSaveBadge('saving');
+  const r = await api('/api/overlay-config', { method: 'PUT', body: { clock: clockBody } });
+  if (r.ok && r.data) {
+    overlayCfg = { ...overlayCfg, ...r.data };
+    clockOverlayDirty = false;
+    applyClockObsPreview();
+    setClockSaveBadge('saved');
+    if (showNotice) showToast('Saved Clock overlay style');
+  }
+}
+
+function scheduleClockOverlaySave() {
+  clockOverlayDirty = true;
+  setClockSaveBadge('saving');
+  if (clockOverlaySaveTimer) clearTimeout(clockOverlaySaveTimer);
+  clockOverlaySaveTimer = setTimeout(() => {
+    clockOverlaySaveTimer = null;
+    flushClockOverlaySave({ showNotice: false });
+  }, 420);
 }
 
 // -------------------------------------------------- Goals & Milestones ------
@@ -2112,10 +2504,17 @@ function renderHomeGoalPulse(list = goalsList) {
   const cur = g.baseCurrency || getCurrency();
   const showCode = g.barStyle?.showCurrencyCode !== false;
   wrap.hidden = false;
-  $('homeGoalTitle').textContent = g.mode === 'multi' && pr.activeMilestone ? `${g.title} · ${pr.activeMilestone.label}` : g.title;
+  const titleEl = $('homeGoalTitle');
+  titleEl.textContent = g.mode === 'multi' && pr.activeMilestone ? `${g.title} · ${pr.activeMilestone.label}` : g.title;
+  if (pr.allReached) {
+    const done = document.createElement('span');
+    done.className = 'home-goal-status-done';
+    done.textContent = 'Reached';
+    titleEl.append(done);
+  }
   $('homeGoalNums').textContent = pr.activeTarget > 0
-    ? `${fmtGoalMoney(pr.collectedAmount, cur, showCode)} / ${fmtGoalMoney(pr.activeTarget, cur, showCode)}`
-    : fmtGoalMoney(pr.collectedAmount, cur, showCode);
+    ? `${fmtMoney(pr.collectedAmount, cur)} / ${fmtMoney(pr.activeTarget, cur)}`
+    : fmtMoney(pr.collectedAmount, cur);
   $('homeGoalFill').style.width = `${pr.pct}%`;
   $('homeGoalFill').style.backgroundColor = pr.allReached ? 'var(--success)' : (g.barStyle?.accentColor || 'var(--accent)');
 }
@@ -2176,6 +2575,11 @@ function renderObsDockPanel() {
   }
   if ($('obsDockUrlBox')) $('obsDockUrlBox').textContent = buildDockUrl(!obsDockRevealed);
   if ($('obsDockRevealBtn')) $('obsDockRevealBtn').textContent = obsDockRevealed ? 'Hide URL' : 'Show Full URL';
+  if (activeView === 'overlay' && activeObsTab === 'dock') {
+    const fr = $('obsDockLiveFrame');
+    const target = buildDockUrl(false);
+    if (fr && target && fr.getAttribute('src') !== target) fr.setAttribute('src', target);
+  }
 }
 
 function renderGoalsUi() {
@@ -2191,12 +2595,12 @@ function renderGoalsUi() {
 
   const isMulti = g.mode === 'multi';
   if ($('goalScopeMeta')) {
-    const modeLabel = isMulti ? `Multi-Target (${pr.unlockedCount}/${pr.totalMilestones})` : 'Single Target';
-    const trackLabel = g.autoTrack !== false ? 'Auto-tracking' : 'Manual only';
+    const modeLabel = isMulti ? t('goals.multiTargetFmt', { u: pr.unlockedCount, t: pr.totalMilestones }) : t('goals.singleTarget');
+    const trackLabel = g.autoTrack !== false ? t('goals.autoTracking') : t('goals.manualOnly');
     $('goalScopeMeta').textContent = `${modeLabel} · ${trackLabel}`;
   }
   if ($('goalModeBadge')) {
-    $('goalModeBadge').textContent = isMulti ? `Multi-Target (${pr.unlockedCount}/${pr.totalMilestones})` : 'Single Target';
+    $('goalModeBadge').textContent = isMulti ? t('goals.multiTargetFmt', { u: pr.unlockedCount, t: pr.totalMilestones }) : t('goals.singleTarget');
     $('goalModeBadge').className = isMulti ? 'pill pill-accent' : 'pill';
   }
   if ($('goalTitleIn') && document.activeElement !== $('goalTitleIn')) $('goalTitleIn').value = g.title;
@@ -2213,11 +2617,12 @@ function renderGoalsUi() {
   if ($('goalShowPayoutChk')) $('goalShowPayoutChk').checked = Boolean(bs.showPayoutEquivalent);
 
   if ($('goalAutoTrackChk')) $('goalAutoTrackChk').checked = g.autoTrack !== false;
-  if ($('goalCollectedLbl')) $('goalCollectedLbl').textContent = `Amount Collected (${cur})`;
+  if ($('goalCollectedLbl')) $('goalCollectedLbl').textContent = `${t('goals.collectedTitle')} (${cur})`;
   if ($('goalCollectedIn') && document.activeElement !== $('goalCollectedIn')) $('goalCollectedIn').value = String(g.collectedAmount);
-  if ($('goalTargetLbl')) $('goalTargetLbl').textContent = `Target Amount (${cur})`;
+  if ($('goalTargetLbl')) $('goalTargetLbl').textContent = `${t('goals.targetAmount')} (${cur})`;
   if ($('goalTargetIn') && document.activeElement !== $('goalTargetIn')) $('goalTargetIn').value = String(g.targetAmount);
-  if ($('goalNewMsAmtLbl')) $('goalNewMsAmtLbl').textContent = `Target Amount (${cur})`;
+  if ($('goalNewMsAmtLbl')) $('goalNewMsAmtLbl').textContent = `${t('goals.targetAmount')} (${cur})`;
+  if ($('goalNewMsAmt')) $('goalNewMsAmt').placeholder = ['IDR', 'JPY', 'KRW', 'VND', 'ARS', 'CLP'].includes(cur) ? 'e.g. 500000' : 'e.g. 100';
 
   if ($('goalFromDate') && !$('goalFromDate').value) {
     const dt = new Date(g.sinceMs > 0 ? g.sinceMs : Date.now());
@@ -2229,19 +2634,19 @@ function renderGoalsUi() {
   if ($('goalSingleTargetCard')) $('goalSingleTargetCard').hidden = isMulti;
   if ($('goalMultiSummaryCard')) $('goalMultiSummaryCard').hidden = !isMulti;
   if ($('goalMsSingleNotice')) $('goalMsSingleNotice').hidden = isMulti;
-  if ($('goalMsCountPill')) $('goalMsCountPill').textContent = `${pr.unlockedCount} / ${pr.totalMilestones} reached`;
+  if ($('goalMsCountPill')) $('goalMsCountPill').textContent = t('goals.msReachedFmt', { u: pr.unlockedCount, t: pr.totalMilestones });
 
   const sumList = $('goalMultiSummaryList');
   if (sumList) {
     sumList.replaceChildren();
     if (!g.milestones.length) {
-      sumList.innerHTML = '<p class="helper-text">No milestones yet. Switch to Custom Milestones to add targets.</p>';
+      sumList.innerHTML = `<p class="helper-text">${escHtml(t('goals.msEmptySummary'))}</p>`;
     } else {
       for (const m of g.milestones) {
         const row = document.createElement('div');
         row.className = 'fin-deduct-row';
         row.style.cssText = 'padding:6px 10px;border-radius:9px;background:var(--surface);';
-        row.innerHTML = `<span>${m.reached ? '<strong style="color:var(--success);">✓</strong> ' : ''}${escHtml(m.label)}</span><strong style="font-family:var(--font-mono);">${escHtml(fmtGoalMoney(m.amount, cur, bs.showCurrencyCode !== false))}</strong>`;
+        row.innerHTML = `<span>${m.reached ? '<strong style="color:var(--success);">✓</strong> ' : ''}${escHtml(m.label)}</span><strong style="font-family:var(--font-mono);">${escHtml(fmtMoney(m.amount, cur))}</strong>`;
         sumList.append(row);
       }
     }
@@ -2251,7 +2656,7 @@ function renderGoalsUi() {
   if (msList) {
     msList.replaceChildren();
     if (!g.milestones.length) {
-      msList.innerHTML = '<p class="helper-text" style="padding:14px 0;text-align:center;">No milestones added yet. Use Add Milestone on the right.</p>';
+      msList.innerHTML = `<p class="helper-text" style="padding:14px 0;text-align:center;">${escHtml(t('goals.msEmptyList'))}</p>`;
     } else {
       g.milestones.forEach((m, idx) => {
         const row = document.createElement('div');
@@ -2260,7 +2665,7 @@ function renderGoalsUi() {
           <span style="text-align:center;font-weight:800;color:${m.reached ? 'var(--success)' : 'var(--muted)'};">${m.reached ? '✓' : (idx + 1)}</span>
           <input type="number" min="0.01" step="any" value="${m.amount}" aria-label="Milestone ${idx + 1} target amount" data-ms-id="${escHtml(m.id)}" data-ms-f="amount">
           <input type="text" maxlength="80" value="${escHtml(m.label)}" aria-label="Milestone ${idx + 1} title" data-ms-id="${escHtml(m.id)}" data-ms-f="label">
-          <button type="button" class="btn btn-link btn-sm" style="color:var(--danger);" data-rm-ms="${escHtml(m.id)}">Remove</button>
+          <button type="button" class="btn btn-link btn-sm" style="color:var(--danger);" data-rm-ms="${escHtml(m.id)}">${escHtml(t('goals.removeBtn'))}</button>
         `;
         msList.append(row);
       });
@@ -2271,10 +2676,7 @@ function renderGoalsUi() {
 }
 
 function setGoalSavedPill(state) {
-  const el = $('goalAutoSavedPill');
-  if (!el) return;
-  el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
-  el.textContent = state === 'saving' ? 'Saving…' : 'Auto-saved ✓';
+  flashSavedPill('goalAutoSavedPill', state);
 }
 
 async function patchActiveGoal(patch, toastMsg = '') {
@@ -2330,17 +2732,23 @@ async function loadIntegrations() {
   const data = r.data;
   const tunnel = data.tunnel;
   const isRelay = tunnel.mode === 'relay';
-  $('tunnelBadge').textContent = isRelay
-    ? (tunnel.status === 'active' ? 'Permanent HTTPS ✓' : (tunnel.status === 'error' ? 'Error' : 'Connecting…'))
+  const statusTxt = isRelay
+    ? (tunnel.status === 'active' ? 'Permanent HTTPS' : (tunnel.status === 'error' ? 'Error' : 'Connecting…'))
     : (tunnel.mode === 'cloudflared'
         ? (tunnel.status === 'active' ? 'Quick Tunnel (Temp)' : tunnel.status)
         : (tunnel.mode === 'custom'
             ? (tunnel.status === 'active' ? 'Custom HTTPS' : tunnel.status)
-            : tunnel.status));
-  $('tunnelBadge').className = `pill ${tunnel.status === 'active' ? 'pill-ok' : (tunnel.status === 'error' ? 'pill-danger' : (isRelay ? 'pill-warn' : ''))}`;
+            : (tunnel.status === 'stopped' ? 'Stopped' : tunnel.status)));
+  $('tunnelBadge').textContent = statusTxt;
+  $('tunnelBadge').className = tunnel.status === 'active'
+    ? 'pill pill-ok'
+    : (tunnel.status === 'error'
+        ? 'pill pill-danger'
+        : (isRelay ? 'pill pill-warn' : 'queue-quiet'));
+  if ($('tunnelStopBtn')) $('tunnelStopBtn').disabled = tunnel.status === 'stopped';
   $('tunnelUrlInput').value = tunnel.customUrl || '';
   if ($('tunnelRelayBtn')) {
-    $('tunnelRelayBtn').textContent = isRelay ? 'Reconnect Permanent Relay' : 'Enable Permanent Relay (Free)';
+    $('tunnelRelayBtn').textContent = isRelay ? t('integ.reconnectRelay') : t('integ.enableRelay');
   }
 
   // Live Socket Cards (6 zero-tunnel local WebSocket platforms!)
@@ -2356,7 +2764,7 @@ async function loadIntegrations() {
     card.innerHTML = `
       <div class="card-head">
         <div><h3 class="card-title">${plat.name}</h3><span class="ob-country-tag">${plat.countryBadge}</span></div>
-        <span class="pill ${st.status === 'connected' ? 'pill-ok' : (st.status === 'error' ? 'pill-danger' : '')}">${st.status}</span>
+        ${st.status === 'disconnected' ? '' : `<span class="pill ${st.status === 'connected' ? 'pill-ok' : (st.status === 'error' ? 'pill-danger' : '')}">${st.status}</span>`}
       </div>
       <p class="helper-text" style="margin-bottom:10px;">${st.lastError ? st.lastError : plat.guideSteps[0]}</p>
       <div class="stack-sm" data-sock-form="${plat.id}"></div>
@@ -2380,7 +2788,7 @@ async function loadIntegrations() {
     btns.className = 'btn-row';
     const saveB = document.createElement('button');
     saveB.type = 'button';
-    saveB.className = 'btn btn-primary btn-pill btn-sm';
+    saveB.className = 'btn btn-pill btn-sm';
     saveB.textContent = 'Save & Connect';
     saveB.addEventListener('click', async () => {
       const payload = { enabled: true };
@@ -2388,16 +2796,19 @@ async function loadIntegrations() {
       const res = await api(`/api/integrations/${plat.id}`, { method: 'PUT', body: payload });
       if (res.ok) { showToast(`${plat.name} saved & connecting…`); loadIntegrations(); }
     });
-    const discB = document.createElement('button');
-    discB.type = 'button';
-    discB.className = 'btn btn-pill btn-sm';
-    discB.textContent = 'Disconnect';
-    discB.addEventListener('click', async () => {
-      await api(`/api/integrations/${plat.id}`, { method: 'PUT', body: { enabled: false } });
-      showToast(`${plat.name} disconnected`);
-      loadIntegrations();
-    });
-    btns.append(saveB, discB);
+    btns.append(saveB);
+    if (st.status !== 'disconnected') {
+      const discB = document.createElement('button');
+      discB.type = 'button';
+      discB.className = 'btn btn-pill btn-sm';
+      discB.textContent = 'Disconnect';
+      discB.addEventListener('click', async () => {
+        await api(`/api/integrations/${plat.id}`, { method: 'PUT', body: { enabled: false } });
+        showToast(`${plat.name} disconnected`);
+        loadIntegrations();
+      });
+      btns.append(discB);
+    }
     form.append(btns);
     sockGrid.append(card);
   }
@@ -2411,6 +2822,8 @@ async function loadIntegrations() {
   simSel.replaceChildren();
   const urlSecret = data.webhookSecret || '';
   const hasPublicHttps = Boolean(tunnel.publicUrl);
+  window.__stHasPublicHttps = hasPublicHttps;
+  if ($('whLocalWarn')) $('whLocalWarn').hidden = hasPublicHttps;
   const lastWebhooks = data.lastWebhooks || {};
 
   for (const plat of whPlats) {
@@ -2419,13 +2832,11 @@ async function loadIntegrations() {
     const cfg = data.configs[plat.id] || {};
     const lastEv = lastWebhooks[plat.id] || null;
     const card = document.createElement('section');
-    card.className = 'card';
+    card.className = 'card wh-card';
 
-    const statusBadge = isRelay && hasPublicHttps
-      ? '<span class="pill pill-ok">Permanent URL ✓</span>'
-      : (hasPublicHttps
-          ? '<span class="pill pill-ok">Public HTTPS ✓</span>'
-          : '<span class="pill pill-warn">Enable Relay Above</span>');
+    const statusBadge = hasPublicHttps
+      ? (isRelay ? '<span class="pill pill-ok">Permanent HTTPS</span>' : '<span class="pill pill-ok">HTTPS</span>')
+      : '';
 
     const lastLine = lastEv
       ? (lastEv.ok
@@ -2433,36 +2844,47 @@ async function loadIntegrations() {
           : `<div style="font-size:11.5px;color:var(--danger);font-weight:600;margin-top:6px;">✗ Last webhook rejected: ${lastEv.error}</div>`)
       : '';
 
+    const isRev = whRevealed.has(plat.id);
+    const maskedUrl = urlSecret ? url.replace(urlSecret, '••••••••') : url;
+    const shownUrl = isRev ? url : maskedUrl;
     card.innerHTML = `
       <div class="card-head">
         <div><h3 class="card-title">${plat.name}</h3><span class="ob-country-tag">${plat.countryBadge}</span></div>
         ${statusBadge}
       </div>
-      <div class="mono-box" style="margin-bottom:8px;">${url}</div>
-      <div class="btn-row" style="justify-content:space-between;margin-bottom:8px;">
-        <span class="helper-text" style="font-size:11.5px;">Auth: <code>${plat.signatureHeader}</code></span>
-        <div class="btn-row">
-          <button type="button" class="btn btn-sm btn-pill" data-copy-url="${url}">Copy URL</button>
-          <button type="button" class="btn btn-sm btn-pill" data-quick-wh-test="${plat.id}">Test</button>
-        </div>
+      <div class="mono-box is-url mb-2${isRev ? ' is-revealed' : ''}" data-wh-url-box="${plat.id}">${shownUrl}</div>
+      <div class="url-trust-hint">Full private URL is copied automatically.</div>
+      <div class="wh-auth-line" title="Signature header: ${plat.signatureHeader}">${plat.id === 'kofi' ? 'Verified with token' : 'Verified via platform signature'}</div>
+      <div class="wh-card-meta">
+        <button type="button" class="btn btn-sm btn-pill" data-toggle-wh-rev="${plat.id}">${isRev ? 'Hide' : 'Show'}</button>
+        <button type="button" class="btn btn-sm btn-pill" data-copy-url="${url}">Copy URL</button>
+        <button type="button" class="btn btn-sm btn-pill" data-quick-wh-test="${plat.id}">Test</button>
       </div>
       <div data-wh-secret-wrap="${plat.id}"></div>
       ${lastLine}
     `;
+    card.querySelector(`[data-toggle-wh-rev="${plat.id}"]`)?.addEventListener('click', (ev) => {
+      const next = !whRevealed.has(plat.id);
+      if (next) whRevealed.add(plat.id); else whRevealed.delete(plat.id);
+      const box = card.querySelector(`[data-wh-url-box="${plat.id}"]`);
+      if (box) {
+        box.textContent = next ? url : maskedUrl;
+        box.classList.toggle('is-revealed', next);
+      }
+      ev.currentTarget.textContent = next ? 'Hide' : 'Show';
+    });
 
     const secWrap = card.querySelector(`[data-wh-secret-wrap="${plat.id}"]`);
     if (plat.secretFieldKey) {
       const row = document.createElement('div');
-      row.className = 'btn-row';
-      row.style.marginTop = '4px';
+      row.className = 'wh-secret-row';
       const inp = document.createElement('input');
       inp.type = 'password';
-      inp.placeholder = cfg.hasCredentials ? '•••••••• (Token saved, enter new to replace)' : (plat.secretPlaceholder || 'Paste Webhook Token (optional)');
+      inp.placeholder = cfg.hasCredentials ? 'Saved token (enter new to replace)' : (plat.id === 'kofi' ? 'Optional token (blank = URL auth)' : 'Webhook token (optional)');
       inp.setAttribute('aria-label', `${plat.name} ${plat.secretLabel || 'Webhook Token'}`);
-      inp.style.cssText = 'flex:1;min-width:140px;height:31px;padding:0 10px;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--fg);font-size:12px;';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'btn btn-sm btn-pill btn-primary';
+      saveBtn.className = 'btn btn-sm btn-pill';
       saveBtn.textContent = cfg.hasCredentials ? 'Update' : 'Save Token';
       saveBtn.addEventListener('click', async () => {
         const val = inp.value.trim();
@@ -2532,8 +2954,8 @@ function renderUpdateStatus(upd) {
     instBtn.textContent = 'Install & Relaunch Now';
   } else if (upd.status === 'up_to_date') {
     badge.className = 'pill pill-ok';
-    badge.textContent = 'Up to Date ✓';
-    txt.textContent = `Stream Timer v${upd.currentVersion} is the latest version.`;
+    badge.textContent = t('set.updUpToDate');
+    txt.textContent = t('set.updLatestFmt', { v: upd.currentVersion });
     notes.hidden = true;
     instBtn.hidden = true;
   } else if (upd.status === 'error') {
@@ -2567,39 +2989,51 @@ function renderFxRatesList() {
   const rates = fx.ratesPerUsd || {};
   const payoutCur = activeProfile?.payoutCurrency || null;
   if ($('setPayoutCurSelect')) $('setPayoutCurSelect').value = payoutCur || '';
+  const isFxLive = fx.lastUpdatedAtMs > 0;
   if ($('setPayoutCurBadge')) {
-    $('setPayoutCurBadge').textContent = payoutCur ? `${payoutCur} Live` : 'Off';
-    $('setPayoutCurBadge').className = payoutCur ? 'pill pill-ok' : 'pill';
+    $('setPayoutCurBadge').textContent = payoutCur ? (isFxLive ? `${payoutCur} Live` : `${payoutCur} Baseline`) : 'Off';
+    $('setPayoutCurBadge').className = payoutCur ? (isFxLive ? 'pill pill-ok' : 'pill pill-warn') : 'pill';
   }
   if ($('setPayoutCurHint')) {
     if (payoutCur) {
       const rate = (Number(rates[payoutCur]) || 1) / (Number(rates[baseCur]) || 1);
-      $('setPayoutCurHint').textContent = `Live conversion active: 1 ${baseCur} = ${fmtMoney(rate, payoutCur)} (Timer rules stay in ${baseCur}; Home, Finance & exports show ${payoutCur} equivalents).`;
+      $('setPayoutCurHint').textContent = isFxLive
+        ? `Live rate: 1 ${baseCur} = ${fmtMoney(rate, payoutCur)} (timer rules stay in ${baseCur}).`
+        : `Baseline rate: 1 ${baseCur} = ${fmtMoney(rate, payoutCur)} (click Update Rates Now for live FX).`;
     } else {
-      $('setPayoutCurHint').textContent = 'Keep timer rules in your operating currency while viewing live local-currency equivalents in Home & Finance.';
+      $('setPayoutCurHint').textContent = 'Keep timer rules in your operating currency while viewing local equivalents in Home & Finance.';
     }
   }
   const count = Object.keys(rates).length;
   $('fxAutoChk').checked = fx.autoUpdate !== false;
   $('fxIntSel').value = String(fx.intervalHours || 6);
-  $('fxStatusBadge').textContent = fx.lastUpdatedAtMs > 0 ? 'Auto Live' : 'Baseline';
+  $('fxStatusBadge').textContent = isFxLive ? 'Auto Live' : 'Baseline';
+  $('fxStatusBadge').className = isFxLive ? 'pill pill-ok' : 'pill pill-warn';
   $('fxInfoBox').textContent = fx.lastUpdatedAtMs > 0
     ? `Base: ${baseCur} · ${count} currencies via ${fx.provider} · Updated ${fmtDateTime(fx.lastUpdatedAtMs)}`
     : `Base: ${baseCur} · ${count} baseline currencies, click Update Rates Now`;
 
   const term = $('fxSearchIn').value.trim().toUpperCase();
   const codes = Object.keys(rates).filter((c) => c !== baseCur && (!term || c.includes(term))).sort();
+  if ($('fxRatesTitle')) {
+    $('fxRatesTitle').textContent = isFxLive ? t('set.fxRatesTitle') : t('set.fxOfflineTitle');
+  }
   const box = $('fxRatesList');
   box.replaceChildren();
   const basePerUsd = Number(rates[baseCur]) || 1;
   for (const code of codes.slice(0, 80)) {
     const unitInBase = basePerUsd / (Number(rates[code]) || 1);
-    const mult = unitInBase < 0.05 ? 1000 : (unitInBase < 0.5 ? 100 : 1);
     const row = document.createElement('div');
     row.className = 'fin-deduct-row';
     row.style.borderBottom = '1px solid var(--border-soft)';
     row.style.padding = '6px 2px';
-    row.innerHTML = `<strong>${mult.toLocaleString('en-US')} ${code}</strong><span style="font-family:var(--font-mono);">${fmtMoney(unitInBase * mult, baseCur)}</span>`;
+    if (unitInBase < 0.05) {
+      const codePerBase = (Number(rates[code]) || 1) / basePerUsd;
+      row.innerHTML = `<span class="fx-rate-code">1 ${baseCur}</span><span style="font-family:var(--font-mono);">${fmtMoney(codePerBase, code)}</span>`;
+    } else {
+      const mult = unitInBase < 0.5 ? 100 : 1;
+      row.innerHTML = `<span class="fx-rate-code">${mult.toLocaleString('en-US')} ${code}</span><span style="font-family:var(--font-mono);">${fmtMoney(unitInBase * mult, baseCur)}</span>`;
+    }
     box.append(row);
   }
 }
@@ -2609,6 +3043,13 @@ function renderFxRatesList() {
 function bindAllEvents() {
   $('brandMark').innerHTML = APP_MARK_SVG;
   $('splashMark').innerHTML = APP_MARK_SVG;
+  $('toast')?.addEventListener('click', () => { if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; } $('toast').classList.remove('toast-visible'); });
+  $('obSkipSlBtn')?.addEventListener('click', () => {
+    $('obValidationMsg').textContent = '';
+    obState.streamlabsToken = '';
+    obStep = 3;
+    renderOnboardingStepChrome('next');
+  });
 
   // Onboarding navigation
   $('obBaseCurrency').addEventListener('change', () => {
@@ -2689,7 +3130,7 @@ function bindAllEvents() {
   document.querySelectorAll('[data-fin-tab]').forEach((b) => {
     b.addEventListener('click', () => {
       const tId = b.dataset.finTab;
-      document.querySelectorAll('[data-fin-tab]').forEach((x) => x.classList.toggle('active', x === b));
+      syncTabAria('[data-fin-tab]', (x) => x === b);
       $('finPanelOverview').hidden = tId !== 'overview';
       $('finPanelLedger').hidden = tId !== 'ledger';
       $('finPanelSessions').hidden = tId !== 'sessions';
@@ -2703,7 +3144,7 @@ function bindAllEvents() {
   document.querySelectorAll('[data-integ-tab]').forEach((b) => {
     b.addEventListener('click', () => {
       const tId = b.dataset.integTab;
-      document.querySelectorAll('[data-integ-tab]').forEach((x) => x.classList.toggle('active', x === b));
+      syncTabAria('[data-integ-tab]', (x) => x === b);
       $('integPanelSockets').hidden = tId !== 'sockets';
       $('integPanelWebhooks').hidden = tId !== 'webhooks';
       $('integPanelTest').hidden = tId !== 'test';
@@ -2714,7 +3155,7 @@ function bindAllEvents() {
   document.querySelectorAll('[data-set-tab]').forEach((b) => {
     b.addEventListener('click', () => {
       const tId = b.dataset.setTab;
-      document.querySelectorAll('[data-set-tab]').forEach((x) => x.classList.toggle('active', x === b));
+      syncTabAria('[data-set-tab]', (x) => x === b);
       $('setPanelYoutube').hidden = tId !== 'youtube';
       $('setPanelTwitch').hidden = tId !== 'twitch';
       $('setPanelCurrency').hidden = tId !== 'currency';
@@ -2722,11 +3163,39 @@ function bindAllEvents() {
     });
   });
 
+  // WAI-ARIA keyboard navigation for all tablists (horizontal & vertical #mainNav)
+  document.addEventListener('keydown', (e) => {
+    const tab = e.target.closest('[role="tab"]');
+    if (!tab) return;
+    const list = tab.closest('[role="tablist"]');
+    if (!list) return;
+    const tabs = [...list.querySelectorAll('[role="tab"]:not([hidden]):not(:disabled)')];
+    const idx = tabs.indexOf(tab);
+    if (idx < 0 || tabs.length < 2) return;
+    const isVert = list.id === 'mainNav';
+    let nextIdx = -1;
+    if (e.key === (isVert ? 'ArrowDown' : 'ArrowRight')) nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === (isVert ? 'ArrowUp' : 'ArrowLeft')) nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      tabs[nextIdx].focus();
+      tabs[nextIdx].click();
+    }
+  });
+
   // Profile Popover Menu
   $('profileMenuBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleProfilePopover(); });
   document.addEventListener('click', (e) => {
     if (!$('profilePopover').hidden && !e.target.closest('#profilePopover') && !e.target.closest('#profileMenuBtn')) {
       toggleProfilePopover(false);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('profilePopover').hidden) {
+      toggleProfilePopover(false);
+      $('profileMenuBtn')?.focus();
     }
   });
   document.querySelectorAll('[data-theme-choice]').forEach((b) => {
@@ -2839,18 +3308,43 @@ function bindAllEvents() {
 
   document.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => sendTimerCommand({ type: 'add', amountMs: Number(b.dataset.add) * 1000 })));
   document.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => sendTimerCommand({ type: 'subtract', amountMs: Number(b.dataset.sub) * 1000 })));
-  $('setMinutesBtn').addEventListener('click', () => sendTimerCommand({ type: 'set', amountMs: Math.max(0, Math.round(Number($('setMinutesIn').value) || 0)) * 60_000 }));
+  $('setMinutesBtn').addEventListener('click', () => {
+    const raw = $('setMinutesIn').value.trim();
+    const val = Number(raw);
+    if (raw === '' || !Number.isFinite(val) || val < 0) { showToast('Enter a valid number of minutes'); return; }
+    if (val === 0) { $('resetTimerDialog').showModal(); return; }
+    sendTimerCommand({ type: 'set', amountMs: Math.round(val) * 60_000 });
+  });
   const readAdjMs = () => ((Number($('adjH').value) || 0) * 3600 + (Number($('adjM').value) || 0) * 60 + (Number($('adjS').value) || 0)) * 1000;
   $('adjAddBtn').addEventListener('click', () => sendTimerCommand({ type: 'add', amountMs: readAdjMs() }));
   $('adjSubBtn').addEventListener('click', () => sendTimerCommand({ type: 'subtract', amountMs: readAdjMs() }));
-  $('adjSetBtn').addEventListener('click', () => sendTimerCommand({ type: 'set', amountMs: readAdjMs() }));
+  $('adjSetBtn').addEventListener('click', () => {
+    const hRaw = $('adjH').value.trim();
+    const mRaw = $('adjM').value.trim();
+    const sRaw = $('adjS').value.trim();
+    if (hRaw === '' && mRaw === '' && sRaw === '') { showToast('Enter hours, minutes, or seconds first'); return; }
+    const ms = readAdjMs();
+    if (ms === 0) { $('resetTimerDialog').showModal(); return; }
+    sendTimerCommand({ type: 'set', amountMs: ms });
+  });
   $('resetTimerBtn').addEventListener('click', () => $('resetTimerDialog').showModal());
   $('resetTimerDialog').addEventListener('close', () => { if ($('resetTimerDialog').returnValue === 'confirm') sendTimerCommand({ type: 'reset' }); });
-  $('resetAddedBtn').addEventListener('click', async () => { await api('/api/stats/reset-added', { method: 'POST' }); await loadDonations(); showToast('Reset Total Time Added to 0h 0m'); });
+  $('resetAddedBtn').addEventListener('click', async () => {
+    const cfm = await openConfirmDialog({
+      title: 'Clear Total Time Added?',
+      desc: 'Resets the Total Time Added display counter to 0h 0m. Past donation records remain in History.',
+      confirmLabel: 'Clear Counter',
+    });
+    if (!cfm.confirmed) return;
+    await api('/api/stats/reset-added', { method: 'POST' });
+    await loadDonations();
+    showToast('Reset Total Time Added to 0h 0m');
+  });
 
   // Donations
   $('donoSource').addEventListener('change', syncDonoFormMode);
   $('donoCurrency').addEventListener('change', syncDonoFormMode);
+  $('donoAmount').addEventListener('input', updateDonoPreviewPill);
   $('donoSubmitBtn').addEventListener('click', async () => {
     const src = $('donoSource').value;
     const isYtMem = src === 'yt_member' || src === 'yt_gift_member';
@@ -2878,8 +3372,15 @@ function bindAllEvents() {
       await link?.refresh();
       await loadDonations();
       showToast(r.data.creditMs > 0 ? `Added +${fmtDuration(r.data.creditMs)}` : 'Recorded (timer unchanged)');
+    } else {
+      showToast(r.data?.error || 'Enter a valid donation amount');
     }
   });
+  $('donoModeRulesLink')?.addEventListener('click', () => { switchView('timer'); document.querySelector('[data-timer-tab="tiers"]')?.click(); });
+  bindEnter('donoGifter', () => $('donoSubmitBtn').click());
+  bindEnter('donoAmount', () => $('donoSubmitBtn').click());
+  bindEnter('donoMessage', () => $('donoSubmitBtn').click());
+  bindEnter('newTierMin', () => $('addTierBtn').click());
   $('donoSearch').addEventListener('input', renderDonationsTable);
   $('donoSort').addEventListener('change', renderDonationsTable);
   $('donoRefreshBtn').addEventListener('click', loadDonations);
@@ -2891,8 +3392,18 @@ function bindAllEvents() {
     renderDonationsTable();
   });
   $('donoDelSelBtn').addEventListener('click', async () => {
-    const r = await api('/api/donations/delete', { method: 'POST', body: { eventIds: [...donoSelected], subtractFromTimer: false } });
-    if (r.ok) { donoSelected.clear(); donoSelectMode = false; await loadDonations(); showToast(`Removed ${r.data.deletedCount} item(s)`); }
+    const cnt = donoSelected.size;
+    if (cnt === 0) return;
+    const cfm = await openConfirmDialog({
+      title: `Delete ${cnt} selected donation(s)?`,
+      desc: 'This removes the selected donation record(s) from History and Finance.',
+      confirmLabel: 'Delete',
+      checkLabel: 'Also subtract credited time from the timer',
+      checkDefault: false,
+    });
+    if (!cfm.confirmed) return;
+    const r = await api('/api/donations/delete', { method: 'POST', body: { eventIds: [...donoSelected], subtractFromTimer: cfm.checked } });
+    if (r.ok) { donoSelected.clear(); donoSelectMode = false; await loadDonations(); showToast(cfm.checked ? `Removed ${r.data.deletedCount} item(s) and subtracted time` : `Removed ${r.data.deletedCount} item(s) (timer unchanged)`); }
   });
   $('donoBody').addEventListener('click', async (e) => {
     const mapBtn = e.target.closest('[data-goto-yt-map]');
@@ -2902,9 +3413,17 @@ function bindAllEvents() {
     }
     const del = e.target.closest('[data-del-dono]');
     if (del) {
-      await api('/api/donations/delete', { method: 'POST', body: { eventIds: [del.dataset.delDono], subtractFromTimer: false } });
+      const cfm = await openConfirmDialog({
+        title: 'Remove this donation?',
+        desc: 'This deletes the record from History and Finance.',
+        confirmLabel: 'Remove',
+        checkLabel: 'Also subtract credited time from the timer',
+        checkDefault: false,
+      });
+      if (!cfm.confirmed) return;
+      await api('/api/donations/delete', { method: 'POST', body: { eventIds: [del.dataset.delDono], subtractFromTimer: cfm.checked } });
       await loadDonations();
-      showToast('Removed donation');
+      showToast(cfm.checked ? 'Removed donation and subtracted time' : 'Removed donation (timer unchanged)');
       return;
     }
     const cb = e.target.closest('[data-sel-dono]');
@@ -2919,6 +3438,7 @@ function bindAllEvents() {
   document.querySelectorAll('[data-fin-cur-mode]').forEach((b) => {
     b.addEventListener('click', () => {
       finDisplayMode = b.dataset.finCurMode === 'payout' ? 'payout' : 'base';
+      syncTabAria('[data-fin-cur-mode]', (x) => x.dataset.finCurMode === finDisplayMode);
       if (finData) {
         renderFinanceOverview(finData.overview);
         renderFinanceLedger(finData.ledger);
@@ -2977,8 +3497,10 @@ function bindAllEvents() {
     if (r.ok) { await loadFinance(); showToast('Saved financial fee rules'); }
   });
   $('finRecalcBtn').addEventListener('click', async () => {
+    const saveRes = await api('/api/finance/config', { method: 'PUT', body: readFinFeeControls() });
+    if (!saveRes.ok) { showToast('Could not save fee rules'); return; }
     const r = await api('/api/finance/recalculate', { method: 'POST', body: { scope: 'current' } });
-    if (r.ok) { await loadFinance(); showToast(`Recalculated ${r.data.updatedCount} active transaction(s)`); }
+    if (r.ok) { await loadFinance(); showToast(`Saved rules & recalculated ${r.data.updatedCount} active transaction(s)`); }
   });
 
   // Rules & Catalogs (instant auto-save so no customization is ever lost)
@@ -3190,6 +3712,12 @@ function bindAllEvents() {
   $('goalDeleteBtn')?.addEventListener('click', async () => {
     const g = activeGoalObj();
     if (!g || goalsList.length <= 1) return;
+    const cfm = await openConfirmDialog({
+      title: `Delete "${g.title}"?`,
+      desc: 'This removes the goal and its custom milestone list permanently.',
+      confirmLabel: 'Delete Goal',
+    });
+    if (!cfm.confirmed) return;
     const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}`, { method: 'DELETE' });
     if (r.ok && Array.isArray(r.data?.goals)) {
       goalsList = r.data.goals;
@@ -3236,35 +3764,52 @@ function bindAllEvents() {
     patchActiveGoal({ autoTrack: $('goalAutoTrackChk').checked }, $('goalAutoTrackChk').checked ? 'Auto-tracking enabled' : 'Auto-tracking paused');
   });
   $('goalSaveAmtBtn')?.addEventListener('click', () => {
-    const amt = Math.max(0, Number($('goalCollectedIn').value) || 0);
+    const raw = $('goalCollectedIn').value.trim();
+    const amt = Number(raw);
+    if (raw === '' || !Number.isFinite(amt) || amt < 0) { showToast('Enter a valid collected amount'); return; }
     patchActiveGoal({ collectedAmount: amt }, 'Saved collected amount');
   });
-  $('goalResetAmtBtn')?.addEventListener('click', () => {
+  $('goalResetAmtBtn')?.addEventListener('click', async () => {
+    const cfm = await openConfirmDialog({
+      title: 'Reset collected amount to 0?',
+      desc: 'Sets this goal progress back to zero. Past donations stay in History.',
+      confirmLabel: 'Reset to 0',
+    });
+    if (!cfm.confirmed) return;
     patchActiveGoal({ collectedAmount: 0 }, 'Reset collected amount to 0');
   });
   $('goalSaveTargetBtn')?.addEventListener('click', () => {
-    const tgt = Math.max(0, Number($('goalTargetIn').value) || 0);
+    const raw = $('goalTargetIn').value.trim();
+    const tgt = Number(raw);
+    if (raw === '' || !Number.isFinite(tgt) || tgt < 0) { showToast('Enter a valid target amount (0 for open counter)'); return; }
     patchActiveGoal({ targetAmount: tgt }, tgt === 0 ? 'Removed target (open counter)' : 'Saved target amount');
   });
+  bindEnter('goalCollectedIn', () => $('goalSaveAmtBtn')?.click());
+  bindEnter('goalTargetIn', () => $('goalSaveTargetBtn')?.click());
+  bindEnter('goalNewMsAmt', () => $('goalAddMsBtn')?.click());
+  bindEnter('goalNewMsLabel', () => $('goalAddMsBtn')?.click());
 
   document.querySelectorAll('[data-goal-preset]').forEach((b) => {
-    b.addEventListener('click', async () => {
-      const g = activeGoalObj();
-      if (!g) return;
+    b.addEventListener('click', () => {
       const preset = b.dataset.goalPreset;
-      const r = await api(`/api/goals/${encodeURIComponent(g.goalId)}/calculate`, { method: 'POST', body: { preset } });
-      if (r.ok && r.data?.goals) {
-        goalsList = r.data.goals;
-        if (r.data.sinceMs > 0) {
-          const dt = new Date(r.data.sinceMs);
-          const pad = (n) => String(n).padStart(2, '0');
-          $('goalFromDate').value = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
-          $('goalFromTime').value = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-        }
-        renderGoalsUi();
-        renderHomeGoalPulse(goalsList);
-        showToast(`Calculated ${fmtGoalMoney(r.data.calculatedTotal, g.baseCurrency, g.barStyle?.showCurrencyCode !== false)} from ${r.data.matchedCount} donation(s)`);
+      const pad = (n) => String(n).padStart(2, '0');
+      const now = new Date();
+      if (preset === 'all') {
+        $('goalFromDate').value = '';
+        $('goalFromTime').value = '00:00';
+      } else if (preset === 'today') {
+        $('goalFromDate').value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+        $('goalFromTime').value = '00:00';
+      } else if (preset === 'month') {
+        $('goalFromDate').value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+        $('goalFromTime').value = '00:00';
+      } else if (preset === 'session') {
+        const sStart = Number(finData?.overview?.session?.startedAtMs) || 0;
+        const dt = sStart > 0 ? new Date(sStart) : now;
+        $('goalFromDate').value = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+        $('goalFromTime').value = `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
       }
+      showToast('Dates filled. Click Calculate & Set to apply.');
     });
   });
 
@@ -3330,6 +3875,23 @@ function bindAllEvents() {
   $('obsMsRevealBtn')?.addEventListener('click', () => { obsMsRevealed = !obsMsRevealed; renderObsGoalAndMsPreviews(); });
   $('obsDockCopyBtn')?.addEventListener('click', () => copyText(buildDockUrl(false), 'Copied OBS Control Dock URL'));
   $('obsDockRevealBtn')?.addEventListener('click', () => { obsDockRevealed = !obsDockRevealed; renderObsDockPanel(); });
+
+  // OBS Studio -> Clock Overlay controls
+  $('obsClockCopyBtn')?.addEventListener('click', () => copyText(buildObsClockUrl(false, { compact: Boolean($('ocCompact')?.checked) }), 'Copied Clock OBS URL'));
+  $('obsClockCompactCopyBtn')?.addEventListener('click', () => copyText(buildObsClockUrl(false, { compact: true }), 'Copied Compact Clock URL'));
+  $('obsClockRevealBtn')?.addEventListener('click', () => { obsClockRevealed = !obsClockRevealed; applyClockObsPreview(); });
+  ['ocFormat', 'ocDateFmt', 'ocTz', 'ocShowSec', 'ocShowDate', 'ocShowTz', 'ocCompact', 'ocBg', 'ocPos', 'ocFont', 'ocShowInTimerHud'].forEach((id) => {
+    $(id)?.addEventListener('change', () => {
+      applyClockObsPreview();
+      flushClockOverlaySave({ showNotice: false });
+      if (activeObsTab === 'clock') startClockPreviewTick();
+    });
+  });
+  ['ocLabel', 'ocTzCustom', 'ocBgColor', 'ocCardBg', 'ocText', 'ocAccent', 'ocSize', 'ocScale', 'ocOpacity'].forEach((id) => {
+    const onEdit = () => { applyClockObsPreview(); scheduleClockOverlaySave(); };
+    $(id)?.addEventListener('input', onEdit);
+    $(id)?.addEventListener('change', onEdit);
+  });
 
   const saveBarStyleNow = () => {
     const rawOp = Number($('ogOpacity').value);
@@ -3429,7 +3991,8 @@ function bindAllEvents() {
       if (r.ok) {
         await link?.refresh();
         await loadIntegrations();
-        showToast(`${meta?.name || prov} test applied (+${fmtDuration(r.data.creditMs)})`);
+        const relayNote = window.__stHasPublicHttps ? '' : ' (Local only: Relay is off)';
+        showToast(`${meta?.name || prov} test applied (+${fmtDuration(r.data.creditMs)})${relayNote}`);
       } else {
         showToast(`Test failed: ${r.data?.error || r.status}`);
       }
@@ -3475,6 +4038,16 @@ function bindAllEvents() {
     if (!activeProfile) return;
     const nextCur = $('setBaseCurSelect').value || activeProfile.baseCurrency;
     const resetCurrencyPresets = Boolean($('setBaseCurResetChk')?.checked);
+    const prevCur = activeProfile.baseCurrency;
+    const cfm = await openConfirmDialog({
+      title: `Switch operating currency to ${nextCur}?`,
+      desc: resetCurrencyPresets
+        ? `Tiers and fee presets will reset to ${nextCur} defaults. Goals, alert minimums, and past donations are relabeled from ${prevCur} to ${nextCur} without FX conversion.`
+        : `Existing tiers, goals, alert minimums, and past amounts will be relabeled from ${prevCur} to ${nextCur} without FX conversion.`,
+      confirmLabel: `Switch to ${nextCur}`,
+      danger: false,
+    });
+    if (!cfm.confirmed) return;
     const r = await api(`/api/profiles/${encodeURIComponent(activeProfile.id)}`, {
       method: 'PATCH',
       body: { baseCurrency: nextCur, resetCurrencyPresets },
@@ -3518,10 +4091,27 @@ function bindAllEvents() {
       await api(`/api/profiles/${encodeURIComponent(activeProfile.id)}`, { method: 'PATCH', body: { language: nextLang } });
       activeProfile.language = nextLang;
       setLanguage(nextLang);
+      renderRulesUi();
+      renderGoalsUi();
+      loadHome();
+      renderAlertsQueue();
+      renderAlertControls();
+      renderSafetyStatus(safetyStatusCache);
+      renderFxRatesList();
+      loadUpdateStatus();
     }
-    const hotkeys = { toggle: $('hkToggle').value, add1m: $('hkAdd1').value, add5m: $('hkAdd5').value };
+    const hotkeys = {
+      toggle: normalizeHotkeyForSave($('hkToggle').value),
+      add1m: normalizeHotkeyForSave($('hkAdd1').value),
+      add5m: normalizeHotkeyForSave($('hkAdd5').value),
+    };
     const closeToTray = Boolean($('setCloseToTrayChk').checked);
-    await api('/api/app/settings', { method: 'PUT', body: { hotkeys, closeToTray } });
+    if (!hotkeys.toggle || !hotkeys.add1m || !hotkeys.add5m) {
+      showToast('Hotkeys cannot be empty');
+      return;
+    }
+    const saveRes = await api('/api/app/settings', { method: 'PUT', body: { hotkeys, closeToTray } });
+    if (!saveRes.ok) { showToast(saveRes.data?.error || 'Could not save desktop preferences'); return; }
     if (bootData) bootData.closeToTray = closeToTray;
     if (window.__TAURI_INTERNALS__?.invoke) {
       window.__TAURI_INTERNALS__.invoke('update_hotkeys', { hotkeys }).catch(() => {});
@@ -3529,6 +4119,23 @@ function bindAllEvents() {
     renderProfileHeaderAndMenu();
     if (toastMsg) showToast(toastMsg);
   };
+  ['hkToggle', 'hkAdd1', 'hkAdd5'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') return;
+      if (e.key === 'Escape') { e.preventDefault(); el.blur(); return; }
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      e.preventDefault();
+      const parts = [];
+      if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      const k = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key.replace(/^Arrow/, ''));
+      parts.push(k);
+      el.value = parts.join('+');
+    });
+  });
   $('setLangSelect').addEventListener('change', () => saveDesktopPrefs('Language updated'));
   $('setCloseToTrayChk').addEventListener('change', () => saveDesktopPrefs('Saved tray preference'));
   $('saveDesktopBtn').addEventListener('click', () => saveDesktopPrefs('Saved desktop preferences'));
@@ -3664,20 +4271,26 @@ function buildAlertsObsUrl(route = '/source/alerts', masked = true, extra = '') 
 
 function switchAlertTab(tabId = 'queue') {
   activeAlertTab = tabId;
-  document.querySelectorAll('[data-alert-tab]').forEach((x) => x.classList.toggle('active', x.dataset.alertTab === tabId));
+  syncTabAria('[data-alert-tab]', (x) => x.dataset.alertTab === tabId);
   $('alertPanelQueue').hidden = tabId !== 'queue';
   $('alertPanelPopup').hidden = tabId !== 'popup';
   $('alertPanelMedia').hidden = tabId !== 'media';
   if ($('alertPanelSafety')) $('alertPanelSafety').hidden = tabId !== 'safety';
   if (tabId === 'popup') ensurePreviewFrame('alPreviewFrame');
   if (tabId === 'safety') loadSafetyStatus();
+  if ($('alYtdlpPill') && alertsQ) renderAlertsQueue();
   renderMiniPlayer();
 }
 
 function ensurePreviewFrame(id) {
   const fr = $(id);
-  if (fr && !fr.getAttribute('src')) fr.src = '/source/alerts?preview=1';
-  else postAlertPreview();
+  if (!fr) return;
+  if (!fr.dataset.boundPreviewLoad) {
+    fr.dataset.boundPreviewLoad = '1';
+    fr.addEventListener('load', () => postAlertPreview({ animate: false }));
+  }
+  if (!fr.getAttribute('src')) fr.src = '/source/alerts?preview=1';
+  else postAlertPreview({ animate: false });
 }
 
 function sampleAlertCurrent() {
@@ -3713,10 +4326,7 @@ function postAlertPreview({ animate = false, replay = false } = {}) {
 
 function setAlertSavedPill(state) {
   for (const id of ['alSavedPill', 'alMsSavedPill', 'sfSavedPill']) {
-    const el = $(id);
-    if (!el) continue;
-    el.className = state === 'saving' ? 'pill' : 'pill pill-ok';
-    el.textContent = state === 'saving' ? 'Saving…' : 'Auto-saved ✓';
+    flashSavedPill(id, state);
   }
 }
 
@@ -3776,7 +4386,7 @@ function renderAlertControls() {
     tr.querySelectorAll('[data-src-field]').forEach((el) => setFieldValue(el, src[el.dataset.srcField]));
   });
   const cur = getCurrency();
-  $('alPriceCurPill').textContent = `${cur} · per donation`;
+  $('alPriceCurPill').textContent = t('alerts.perDonationFmt', { cur });
   $('alMinAmountLbl').textContent = `Minimum Alert Amount (${cur})`;
   $('alPayoutWrap').hidden = !activeProfile?.payoutCurrency;
   $('alSoundName').textContent = alert.customSoundExt ? `Custom sound (.${alert.customSoundExt})` : 'Built-in Chime';
@@ -3786,7 +4396,14 @@ function renderAlertControls() {
   document.querySelectorAll('[data-sf]').forEach((el) => setFieldValue(el, sf[el.dataset.sf]));
   document.querySelectorAll('[data-sf-src]').forEach((el) => setFieldValue(el, sf.holdSources?.[el.dataset.sfSrc]));
   if ($('sfHoldSourcesWrap')) $('sfHoldSourcesWrap').hidden = sf.holdMode !== 'sources';
-  document.querySelectorAll('[data-sf-mode]').forEach((b) => b.classList.toggle('active', b.dataset.sfMode === (sf.aiMode || 'simple')));
+  if ($('sfQueueHintWrap')) $('sfQueueHintWrap').hidden = !sf.holdMode || sf.holdMode === 'off';
+  const aiOn = Boolean(sf.aiEnabled);
+  ['sfAiPreset', 'sfApiKeyIn', 'sfApiKeySaveBtn', 'sfApiKeyClearBtn', 'sfAiBaseUrl', 'sfAiModel'].forEach((id) => {
+    if ($(id)) $(id).disabled = !aiOn;
+  });
+  document.querySelectorAll('[data-sf="aiSensitivity"], [data-sf="aiOnFlag"], [data-sf="aiOnError"]').forEach((el) => { el.disabled = !aiOn; });
+  if ($('sfTestAiBtn')) $('sfTestAiBtn').disabled = !aiOn || !safetyStatusCache?.hasApiKey;
+  syncTabAria('[data-sf-mode]', (b) => b.dataset.sfMode === (sf.aiMode || 'simple'));
   if ($('sfAdvWrap')) $('sfAdvWrap').hidden = (sf.aiMode || 'simple') !== 'advanced' && sf.aiPreset !== 'custom';
 }
 
@@ -3809,14 +4426,15 @@ function renderSafetyStatus(st) {
   if (!st) return;
   safetyStatusCache = st;
   if ($('sfApiKeyStatus')) {
-    $('sfApiKeyStatus').textContent = st.hasApiKey ? `Saved (${st.apiKeyMasked})` : 'No key saved';
+    $('sfApiKeyStatus').textContent = st.hasApiKey ? t('safety.keySavedFmt', { mask: st.apiKeyMasked }) : t('safety.noKey');
     $('sfApiKeyStatus').className = st.hasApiKey ? 'pill pill-ok' : 'pill';
   }
+  if ($('sfTestAiBtn')) $('sfTestAiBtn').disabled = !st.hasApiKey || !alertsCfg?.mediashare?.safety?.aiEnabled;
   if ($('sfSyncMeta')) {
     const cnt = st.syncMeta?.communityCount ?? st.communityCount ?? 0;
-    const when = st.syncMeta?.lastSyncedAtMs ? ` · synced ${new Date(st.syncMeta.lastSyncedAtMs).toLocaleTimeString()}` : '';
+    const when = st.syncMeta?.lastSyncedAtMs ? ` · ${new Date(st.syncMeta.lastSyncedAtMs).toLocaleTimeString()}` : '';
     const err = st.syncMeta?.lastError ? ` · error: ${st.syncMeta.lastError}` : '';
-    $('sfSyncMeta').textContent = `${cnt} community entries${when}${err}`;
+    $('sfSyncMeta').textContent = `${t('safety.syncCountFmt', { n: cnt })}${when}${err}`;
   }
   const box = $('sfBlockList');
   if (box) {
@@ -3824,9 +4442,9 @@ function renderSafetyStatus(st) {
     box.innerHTML = entries.length
       ? entries.map((e) => `<div class="sf-block-row">
           <span class="sf-block-key" title="${escHtml(e.rawUrl || e.key)}">${escHtml(e.rawUrl || e.key)}</span>
-          <button type="button" class="btn btn-link btn-sm" data-sf-unblock="${escHtml(e.hash)}">Remove</button>
+          <button type="button" class="btn btn-link btn-sm" data-sf-unblock="${escHtml(e.hash)}">${escHtml(t('goals.removeBtn'))}</button>
         </div>`).join('')
-      : '<div class="al-empty">No blocked URLs yet.</div>';
+      : `<div class="al-empty">${escHtml(t('safety.emptyBlocklist'))}</div>`;
   }
 }
 
@@ -3934,25 +4552,25 @@ function renderMiniPlayer() {
 function renderAlertsQueue() {
   const q = alertsQ;
   if (!q) return;
-  const queuedTxt = `${q.pendingCount} queued`;
-  $('alQueuePill').textContent = `${q.paused ? 'Paused' : 'Active'} · ${queuedTxt}`;
-  $('alQueuePill').className = q.paused ? 'pill pill-warn' : 'pill pill-ok';
+  $('alQueuePill').textContent = `${q.paused ? t('alerts.paused') : t('alerts.active')} · ${t('alerts.queuedFmt', { n: q.pendingCount })}`;
+  $('alQueuePill').className = q.paused ? 'queue-quiet is-paused' : 'queue-quiet';
   const yt = q.ytdlp || {};
   const ms = alertsCfg?.mediashare;
   const needsYt = ms && (ms.sources?.tiktok?.enabled || ms.sources?.instagram?.enabled);
-  $('alYtdlpPill').hidden = !needsYt;
+  const showYtTab = activeAlertTab === 'queue' || activeAlertTab === 'media';
+  $('alYtdlpPill').hidden = !(needsYt && showYtTab);
   $('alYtdlpPill').className = yt.ready ? 'pill pill-ok' : 'pill pill-warn';
-  $('alYtdlpPill').textContent = yt.ready ? 'yt-dlp ready' : (yt.status === 'downloading' ? 'yt-dlp installing…' : 'yt-dlp not installed');
+  $('alYtdlpPill').textContent = yt.ready ? t('alerts.ytdlpReady') : (yt.status === 'downloading' ? t('alerts.ytdlpInstalling') : t('alerts.ytdlpMissing'));
   $('alYtdlpDot').className = `check-dot ${yt.ready ? 'ok' : 'warn'}`;
-  $('alYtdlpBtn').textContent = yt.ready ? 'Ready ✓' : (yt.status === 'downloading' ? 'Installing…' : 'Install yt-dlp');
+  $('alYtdlpBtn').textContent = yt.ready ? t('alerts.ytdlpReadyBtn') : (yt.status === 'downloading' ? t('alerts.ytdlpInstalling') : t('alerts.ytdlpInstall'));
   $('alYtdlpBtn').disabled = Boolean(yt.ready) || yt.status === 'downloading';
   if ($('obsYtdlpDot')) {
     $('obsYtdlpDot').className = `check-dot ${yt.ready ? 'ok' : 'warn'}`;
-    $('obsYtdlpTxt').textContent = yt.ready ? 'yt-dlp ready' : 'Install yt-dlp in Mediashare Rules';
+    $('obsYtdlpTxt').textContent = yt.ready ? t('alerts.ytdlpReady') : t('alerts.ytdlpInstall');
   }
 
-  $('alPauseBtn').textContent = q.paused ? 'Resume' : 'Pause';
-  $('alMuteBtn').textContent = q.muted ? 'Unmute' : 'Mute';
+  $('alPauseBtn').textContent = q.paused ? t('alerts.resume') : t('alerts.pause');
+  $('alMuteBtn').textContent = q.muted ? t('alerts.unmute') : t('alerts.mute');
   if ($('alStopBtn')) $('alStopBtn').disabled = !q.current && q.paused;
   if ($('alRestartBtn')) $('alRestartBtn').disabled = !q.current;
   $('alSkipBtn').disabled = !q.current;
@@ -3963,11 +4581,11 @@ function renderAlertsQueue() {
   if ($('alVolVal')) $('alVolVal').textContent = `${vol}%`;
 
   const cur = q.current;
-  $('alNowState').textContent = q.paused ? 'Paused' : (cur ? 'Playing' : 'Idle');
+  $('alNowState').textContent = q.paused ? t('alerts.paused') : (cur ? t('alerts.playing') : t('alerts.idle'));
   $('alNowState').className = q.paused ? 'pill pill-warn' : (cur ? 'pill pill-ok' : 'pill');
   const box = $('alNowCard');
   if (!cur) {
-    box.innerHTML = `<div class="al-now-empty">${q.paused ? 'Queue paused. Click Resume or Replay to continue.' : 'Waiting for the next donation…'}</div>`;
+    box.innerHTML = `<div class="al-now-empty">${escHtml(q.paused ? t('alerts.waitingPaused') : t('alerts.waiting'))}</div>`;
   } else {
     const kind = cur.media ? (MEDIA_KIND_LABEL[cur.media.kind] || 'Media') : (cur.note ? `Text alert · ${String(cur.note).replace(/_/g, ' ')}` : 'Text alert');
     const thumb = mediaThumbUrl(cur);
@@ -3995,6 +4613,10 @@ function renderAlertsQueue() {
     $('navAlertsReviewBadge').hidden = held.length === 0;
     $('navAlertsReviewBadge').textContent = String(held.length);
   }
+  if ($('alTabReviewBadge')) {
+    $('alTabReviewBadge').hidden = held.length === 0;
+    $('alTabReviewBadge').textContent = String(held.length);
+  }
   if ($('alReviewCard')) {
     $('alReviewCard').hidden = held.length === 0;
     if ($('alReviewCount')) $('alReviewCount').textContent = String(held.length);
@@ -4011,10 +4633,10 @@ function renderAlertsQueue() {
             <span class="al-row-sub"><span class="al-badge is-light"><i style="background:${escHtml(it.platformDot)}"></i>${escHtml(it.platformLabel)}</span> · ${escHtml(it.mediaSource || 'media')}${aiTag}${it.message ? ` · ${escHtml(it.message)}` : ''}</span>
           </div>
           <div class="btn-row">
-            ${it.previewThumb ? `<button type="button" class="btn btn-pill btn-sm" data-al-peek="${escHtml(it.itemId)}">Peek</button>` : ''}
-            <button type="button" class="btn btn-primary btn-pill btn-sm" data-al-approve="${escHtml(it.itemId)}">Approve</button>
-            <button type="button" class="btn btn-pill btn-sm" data-al-reject="${escHtml(it.itemId)}">Text Only</button>
-            <button type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" data-al-block="${escHtml(it.itemId)}">Block URL</button>
+            ${it.previewThumb ? `<button type="button" class="btn btn-pill btn-sm" data-al-peek="${escHtml(it.itemId)}">${escHtml(t('alerts.peek'))}</button>` : ''}
+            <button type="button" class="btn btn-primary btn-pill btn-sm" data-al-approve="${escHtml(it.itemId)}">${escHtml(t('alerts.approve'))}</button>
+            <button type="button" class="btn btn-pill btn-sm" data-al-reject="${escHtml(it.itemId)}">${escHtml(t('alerts.textOnly'))}</button>
+            <button type="button" class="btn btn-pill btn-sm" style="color:var(--danger);" data-al-block="${escHtml(it.itemId)}">${escHtml(t('alerts.blockUrl'))}</button>
           </div>
         </div>`;
       }).join('');
@@ -4023,11 +4645,11 @@ function renderAlertsQueue() {
 
   $('alUpNextCount').textContent = String(q.pendingCount);
   $('alUpNextList').innerHTML = q.pending.length
-    ? q.pending.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-remove="${escHtml(it.itemId)}" aria-label="Remove ${escHtml(it.gifterName)} from queue">Remove</button>` })).join('')
-    : '<div class="al-empty">Nothing queued.</div>';
+    ? q.pending.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-remove="${escHtml(it.itemId)}" aria-label="Remove ${escHtml(it.gifterName)} from queue">${escHtml(t('alerts.remove'))}</button>` })).join('')
+    : `<div class="al-empty">${escHtml(t('alerts.emptyQueue'))}</div>`;
   $('alRecentList').innerHTML = q.recent.length
-    ? q.recent.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-replay="${escHtml(it.itemId)}" aria-label="Replay alert from ${escHtml(it.gifterName)}">Replay</button>` })).join('')
-    : '<div class="al-empty">No alerts played yet.</div>';
+    ? q.recent.map((it) => alertRowHtml(it, { actions: `<button type="button" class="btn btn-link btn-sm" data-al-replay="${escHtml(it.itemId)}" aria-label="Replay alert from ${escHtml(it.gifterName)}">${escHtml(t('alerts.replay'))}</button>` })).join('')
+    : `<div class="al-empty">${escHtml(t('alerts.emptyRecent'))}</div>`;
   renderMiniPlayer();
 }
 
@@ -4050,6 +4672,7 @@ async function loadAlerts() {
 
 function ingestAlertsQueue(q) {
   if (!q) return;
+  if (q.profileId && activeProfile?.id && q.profileId !== activeProfile.id) return;
   if (q.serverNowMs) alertsQOffsetMs = q.serverNowMs - Date.now();
   alertsQ = q;
 }
@@ -4072,11 +4695,18 @@ function handleLiveVolumeInput(raw) {
 }
 
 async function sendAlertTest(kind) {
-  const url = ($('alTestUrlIn')?.value || '').trim();
-  const body = kind === 'alert' ? { kind: 'alert' } : (url ? { kind: 'media', mediaUrl: url } : { kind: 'x_image' });
+  const body = kind === 'alert' ? { kind: 'alert' } : { kind: 'x_image' };
   const r = await api('/api/alerts/test', { method: 'POST', body });
   if (r.ok) showToast(kind === 'alert' ? 'Test alert queued' : `Test media queued${r.data?.mediaDetected ? ` (${MEDIA_KIND_LABEL[r.data.mediaDetected] || r.data.mediaDetected})` : ''}`);
   else showToast(r.data?.reason === 'alerts_disabled' ? 'Alert pop-ups are turned off' : 'Could not queue test alert');
+}
+
+async function sendCustomUrlTest() {
+  const url = ($('alTestUrlIn')?.value || '').trim();
+  if (!url) { showToast('Paste a media URL first'); $('alTestUrlIn')?.focus(); return; }
+  const r = await api('/api/alerts/test', { method: 'POST', body: { kind: 'media', mediaUrl: url } });
+  if (r.ok) showToast(`Test media queued${r.data?.mediaDetected ? ` (${MEDIA_KIND_LABEL[r.data.mediaDetected] || r.data.mediaDetected})` : ''}`);
+  else showToast(r.data?.reason === 'alerts_disabled' ? 'Alert pop-ups are turned off' : 'Could not queue test URL');
 }
 
 function bindAlertsEvents() {
@@ -4127,14 +4757,25 @@ function bindAlertsEvents() {
   $('alSkipBtn').addEventListener('click', () => alertControl('skip'));
   $('alBlockNowBtn')?.addEventListener('click', () => alertControl('block_media'));
   $('alMuteBtn').addEventListener('click', () => alertControl(alertsQ?.muted ? 'unmute' : 'mute'));
-  $('alClearBtn').addEventListener('click', () => alertControl('clear'));
+  $('alClearBtn').addEventListener('click', async () => {
+    const cfm = await openConfirmDialog({
+      title: 'Clear pending alerts queue?',
+      desc: 'Removes all waiting items from Up Next. The currently playing alert keeps playing.',
+      confirmLabel: 'Clear Queue',
+    });
+    if (!cfm.confirmed) return;
+    alertControl('clear');
+  });
+  $('sfOpenQueueBtn')?.addEventListener('click', () => switchAlertTab('queue'));
+  bindEnter('sfApiKeyIn', () => $('sfApiKeySaveBtn')?.click());
+  bindEnter('sfBlockUrlIn', () => $('sfBlockAddBtn')?.click());
   $('alReviewList')?.addEventListener('click', async (e) => {
     const peek = e.target.closest('[data-al-peek]');
     if (peek) {
       const img = peek.closest('.al-review-item')?.querySelector('.al-review-thumb');
       if (img) {
         const unblurred = img.classList.toggle('is-unblurred');
-        peek.textContent = unblurred ? 'Blur' : 'Peek';
+        peek.textContent = unblurred ? t('alerts.blur') : t('alerts.peek');
       }
       return;
     }
@@ -4242,6 +4883,8 @@ function bindAlertsEvents() {
   $('alRecentList').addEventListener('click', (e) => { const b = e.target.closest('[data-al-replay]'); if (b) { alertControl('replay', b.dataset.alReplay); showToast('Replay queued'); } });
   $('alTestAlertBtn').addEventListener('click', () => sendAlertTest('alert'));
   $('alTestMediaBtn').addEventListener('click', () => sendAlertTest('media'));
+  $('alTestUrlBtn')?.addEventListener('click', () => sendCustomUrlTest());
+  $('alTestUrlIn')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendCustomUrlTest(); } });
   $('obsAlertsTestBtn').addEventListener('click', () => sendAlertTest('alert'));
   $('obsAlertsTestMediaBtn').addEventListener('click', () => sendAlertTest('media'));
   $('alCopyObsBtn').addEventListener('click', () => copyText(buildAlertsObsUrl('/source/alerts', false), 'Alerts OBS URL copied'));

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-bg="__CLOCK_BG__"__CLOCK_BG_STYLE__>
+<head>
+<meta charset="utf-8">
+<title>Stream Timer | Clock Overlay</title>
+<link rel="stylesheet" href="/source-clock.css">
+</head>
+<body data-bg="__CLOCK_BG__"__CLOCK_BG_STYLE__>
+<main id="stage" class="stage" data-pos="__CLOCK_POS__">
+  <section id="card" class="__CLOCK_CARD_CLASS__" style="__CLOCK_CARD_STYLE__" aria-live="off">
+    <div id="clockLabel" class="clock-label"__CLOCK_LABEL_HIDDEN__ style="__CLOCK_LABEL_STYLE__">__CLOCK_LABEL__</div>
+    <div class="clock-time-row">
+      <span id="clockTime" class="clock-time" style="__CLOCK_TIME_STYLE__">__CLOCK_TIME__</span>
+      <span id="clockPeriod" class="clock-period"__CLOCK_PERIOD_HIDDEN__ style="__CLOCK_PERIOD_STYLE__">__CLOCK_PERIOD__</span>
+    </div>
+    <div id="clockMetaRow" class="clock-meta-row"__CLOCK_META_HIDDEN__>
+      <span id="clockDate" class="clock-date"__CLOCK_DATE_HIDDEN__>__CLOCK_DATE__</span>
+      <span id="clockTz" class="clock-tz-pill"__CLOCK_TZ_HIDDEN__ style="__CLOCK_TZ_STYLE__">__CLOCK_TZ__</span>
+    </div>
+  </section>
+</main>
+<script>window.__INITIAL_CLOCK__ = __CLOCK_INIT_JSON__;</script>
+<script type="module" src="/js/source-clock.js"></script>
+</body>
+</html>

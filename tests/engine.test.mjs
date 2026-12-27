@@ -1590,6 +1590,71 @@ cases.push({
   },
 });
 
+cases.push({
+  id: 'E15-clock-overlay-ssr-auth-and-config-persistence',
+  async fn() {
+    const profRes = await req(eng.base, '/api/profiles', {
+      method: 'POST',
+      body: { name: 'ClockStreamer', baseCurrency: 'IDR', streamPlatforms: ['youtube'], donationPlatforms: ['tako'] },
+    });
+    eq(profRes.status, 200, 'clock profile created');
+    const pid = profRes.data.profile.id;
+    const tok = profRes.data.profile.readToken;
+
+    // 1. Default Byte-1 SSR transparent /source/clock + 401 bad token guard
+    const ssrRes = await req(eng.base, `/source/clock?profile=${encodeURIComponent(pid)}&token=${encodeURIComponent(tok)}`);
+    eq(ssrRes.status, 200, '/source/clock returns 200');
+    const ssrHtml = ssrRes.data.toString('utf8');
+    assert(ssrHtml.includes('<html lang="en" data-bg="transparent">'), '/source/clock root is transparent on byte 1');
+    assert(ssrHtml.includes('data-pos="bottom-left"'), '/source/clock default position SSR');
+    assert(ssrHtml.includes('window.__INITIAL_CLOCK__ = {'), '/source/clock hydrates initial config');
+    eq((await req(eng.base, `/source/clock?profile=${encodeURIComponent(pid)}&token=invalid-tok`)).status, 401, '/source/clock rejects invalid token');
+
+    // 2. Partial PUT preserves Timer fields when updating Clock, and preserves Clock when updating Timer
+    const putTimer = await req(eng.base, '/api/overlay-config', {
+      method: 'PUT',
+      body: { timerName: 'Subathon Live', bgMode: 'dark' },
+    });
+    eq(putTimer.status, 200, 'PUT timer overlay config ok');
+    const putClk = await req(eng.base, '/api/overlay-config', {
+      method: 'PUT',
+      body: { clock: { format: '12h', showSeconds: false, bgMode: 'chroma', position: 'top-right', label: 'WIB TIME', scale: 120, compact: true } },
+    });
+    eq(putClk.status, 200, 'PUT clock overlay config ok');
+    eq(putClk.data.timerName, 'Subathon Live', 'updating clock preserves timerName');
+    eq(putClk.data.clock.format, '12h', 'clock format persisted');
+    eq(putClk.data.clock.showSeconds, false, 'clock showSeconds persisted');
+    eq(putClk.data.clock.bgMode, 'chroma', 'clock bgMode persisted');
+
+    const putTimerAgain = await req(eng.base, '/api/overlay-config', {
+      method: 'PUT',
+      body: { timerName: 'Updated Timer' },
+    });
+    eq(putTimerAgain.data.clock.format, '12h', 'updating timer preserves clock format');
+    eq(putTimerAgain.data.clock.label, 'WIB TIME', 'updating timer preserves clock label');
+
+    // 3. Query param compact override renders compact class in SSR
+    const ssrCompact = (await req(eng.base, `/source/clock?profile=${encodeURIComponent(pid)}&token=${encodeURIComponent(tok)}&compact=1&bg=transparent`)).data.toString('utf8');
+    assert(ssrCompact.includes('is-compact'), 'SSR renders is-compact class');
+    assert(ssrCompact.includes('data-bg="transparent"'), 'query bg override works on SSR');
+
+    // 4. .stbackup export + import preserves clock overlay configuration
+    const bk = await req(eng.base, `/api/profiles/${encodeURIComponent(pid)}/backup`);
+    eq(bk.status, 200, 'backup ok');
+    const imp = await req(eng.base, '/api/profiles/import', { method: 'POST', body: bk.data });
+    eq(imp.status, 200, 'import ok');
+    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: imp.data.profile.id } });
+    const impOv = await req(eng.base, '/api/overlay-config');
+    eq(impOv.data.clock.format, '12h', 'imported profile preserves clock format');
+    eq(impOv.data.clock.position, 'top-right', 'imported profile preserves clock position');
+    eq(impOv.data.clock.scale, 120, 'imported profile preserves clock scale');
+
+    // Restore original profile
+    await req(eng.base, '/api/profiles/switch', { method: 'POST', body: { profileId: pid } });
+    return { ssr: true, auth: true, partialMerge: true, backup: true };
+  },
+});
+
 try {
   const results = await runCases(cases);
   console.log(JSON.stringify(summarize(results)));

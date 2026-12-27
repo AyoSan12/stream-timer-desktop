@@ -247,13 +247,13 @@ export const DONATION_PLATFORMS = [
     secretLabel: 'X-Webhook-Token (Optional for HTTP)',
     secretPlaceholder: 'Paste Trakteer X-Webhook-Token',
     credentialFields: [
-      { key: 'channelId', label: 'My Channel ID (Works 100% Locally!)', type: 'text', placeholder: 'Paste My Channel ID from Trakteer -> Integrations -> Webhook -> Via Websocket' },
+      { key: 'channelId', label: 'My Channel ID', type: 'text', placeholder: 'Paste My Channel ID' },
       { key: 'webhookSecret', label: 'HTTP Webhook Token (Optional)', type: 'password', placeholder: 'X-Webhook-Token if using HTTP Webhook' },
     ],
     dashboardUrl: 'https://trakteer.id/manage/integrations/webhook',
     guideSteps: [
-      'Zero-tunnel local mode: in Trakteer -> Integrations -> Webhook -> Via Websocket, copy "My Channel ID" and paste it in Live Sockets (auto-decodes Base64 and listens to both live and test channels).',
-      'Or HTTP Webhook mode: copy the Permanent Webhook Relay URL below into Trakteer -> Webhook -> Via Http, and paste X-Webhook-Token here if set.',
+      'Zero-tunnel local mode: in Trakteer → Integrations → Webhook → Via Websocket, copy "My Channel ID" (auto-decodes Base64 and listens to both live and test channels).',
+      'Or HTTP Webhook mode: copy the Permanent Webhook Relay URL below into Trakteer → Webhook → Via Http, and paste X-Webhook-Token here if set.',
     ],
   },
 
@@ -323,7 +323,7 @@ export const DONATION_PLATFORMS = [
     secretLabel: 'Chzzk Client Secret (Webhook Optional)',
     secretPlaceholder: 'Optional for official webhook mode',
     credentialFields: [
-      { key: 'channelId', label: 'Chzzk Channel ID (Works 100% Locally!)', type: 'text', placeholder: '32-char ID from chzzk.naver.com/<channelId>' },
+      { key: 'channelId', label: 'Chzzk Channel ID', type: 'text', placeholder: '32-char ID from chzzk.naver.com/<channelId>' },
       { key: 'clientSecret', label: 'Client Secret (Optional Webhook Mode)', type: 'password', placeholder: 'Only needed for official webhook endpoint' },
     ],
     dashboardUrl: 'https://chzzk.naver.com',
@@ -334,7 +334,7 @@ export const DONATION_PLATFORMS = [
   },
   {
     id: 'ecpay',
-    name: 'ECPay (綠界科技)',
+    name: 'ECPay (Taiwan)',
     region: 'east_asia',
     regionLabel: 'East Asia',
     countries: ['TW'],

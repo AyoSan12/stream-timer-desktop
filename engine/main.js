@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-import { createProfileStore } from './profiles.js';
+import { createProfileStore, DEFAULT_CLOCK_OVERLAY_CONFIG } from './profiles.js';
 import {
   executeCommand, readSnapshot, readDonationRules, updateDonationRules,
   readDonationHistory, resetAddedCounter, deleteDonations,
@@ -50,6 +50,7 @@ import { createSafetySecretsStore, createBlocklistStore, createAiMediaAuditor } 
 import { recordPayloadLog, readPayloadLogs, clearPayloadLogs } from './payload-log.js';
 import { detectMediaFromPayload } from './media-url.js';
 import { niceRoundedAmount, ALERT_POSITIONS } from './alerts-defaults.js';
+import { formatClockDisplay, CLOCK_FONT_STACKS, isValidIanaTimeZone } from '../ui/js/clock-format.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const UI_DIR = path.join(HERE, '..', 'ui');
@@ -503,7 +504,7 @@ function renderObsSourceHtml(targetProfile, url) {
     showTimer: true,
     showTotal: true,
     showRush: true,
-    bgMode: 'dark',
+    bgMode: 'transparent',
     bgColor: '#00ff00',
     textColor: '#ffffff',
     accentColor: '#2997ff',
@@ -719,6 +720,79 @@ function renderObsDockHtml(targetProfile) {
   return tpl.replaceAll('__DOCK_INIT_JSON__', bootJson);
 }
 
+function renderObsClockHtml(targetProfile, url) {
+  const tpl = fs.readFileSync(path.join(UI_DIR, 'source-clock.html'), 'utf8');
+  let baseCfg = { ...DEFAULT_CLOCK_OVERLAY_CONFIG };
+  if (targetProfile) {
+    const db = store.openProfileDb(targetProfile.id);
+    const ov = readOverlayConfig(db);
+    if (ov && ov.clock && typeof ov.clock === 'object') {
+      baseCfg = { ...DEFAULT_CLOCK_OVERLAY_CONFIG, ...ov.clock };
+    }
+  }
+  const c = { ...baseCfg };
+  if (url.searchParams.get('compact') === '1' || url.searchParams.get('compact') === 'true') c.compact = true;
+  else if (url.searchParams.get('compact') === '0' || url.searchParams.get('compact') === 'false') c.compact = false;
+  if (url.searchParams.get('format') === '12h' || url.searchParams.get('format') === '24h') c.format = url.searchParams.get('format');
+  if (url.searchParams.get('seconds') === '0' || url.searchParams.get('seconds') === 'false') c.showSeconds = false;
+  else if (url.searchParams.get('seconds') === '1' || url.searchParams.get('seconds') === 'true') c.showSeconds = true;
+  if (url.searchParams.get('date') === '0' || url.searchParams.get('date') === 'false') c.showDate = false;
+  else if (url.searchParams.get('date') === '1' || url.searchParams.get('date') === 'true') c.showDate = true;
+  if (url.searchParams.get('tz') === '0' || url.searchParams.get('tz') === 'false') c.showTimezone = false;
+  else if (url.searchParams.get('tz') === '1' || url.searchParams.get('tz') === 'true') c.showTimezone = true;
+  const tzParam = url.searchParams.get('timezone');
+  if (tzParam && (tzParam === 'auto' || isValidIanaTimeZone(tzParam))) c.timezone = tzParam;
+  const bgParam = url.searchParams.get('bg');
+  if (bgParam && ['transparent', 'dark', 'chroma', 'color'].includes(bgParam)) c.bgMode = bgParam;
+
+  const bgMode = ['dark', 'transparent', 'chroma', 'color'].includes(c.bgMode) ? c.bgMode : 'transparent';
+  const bgInlineStyle = bgMode === 'color' && /^#[0-9a-fA-F]{6}$/.test(c.bgColor || '') ? ` style="background:${c.bgColor};"` : '';
+  const pos = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center'].includes(c.position) ? c.position : 'bottom-left';
+  const op = Number.isFinite(Number(c.opacity)) ? Math.min(100, Math.max(0, Math.round(Number(c.opacity)))) : 92;
+  const scale = Number.isFinite(Number(c.scale)) ? Math.min(200, Math.max(50, Math.round(Number(c.scale)))) / 100 : 1;
+  const fontSize = Math.min(96, Math.max(18, Math.round(Number(c.fontSize) || 40)));
+  const cardBg = /^#[0-9a-fA-F]{6}$/.test(c.cardBg || '') ? c.cardBg : '#1d1d1f';
+  const textColor = /^#[0-9a-fA-F]{6}$/.test(c.textColor || '') ? c.textColor : '#ffffff';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(c.accentColor || '') ? c.accentColor : '#2997ff';
+  const cardClass = `clock-card${op === 0 ? ' is-frameless' : ''}${c.compact ? ' is-compact' : ''}`;
+  const cardBgStyle = op === 0 ? 'background-color:transparent;' : `background-color:${hexToRgba(cardBg, (op / 100).toFixed(2))};`;
+  const scaleStyle = scale === 1 ? '' : `transform:scale(${scale.toFixed(2)});`;
+  const cardStyle = `${cardBgStyle}color:${escHtmlAttr(textColor)};${scaleStyle}`;
+
+  const fmt = formatClockDisplay(new Date(), c);
+  const labelText = typeof c.label === 'string' ? c.label.trim() : '';
+  const showDate = Boolean(c.showDate) && !c.compact;
+  const showTz = Boolean(c.showTimezone) && Boolean(fmt.tzText);
+  const showMeta = showDate || showTz;
+  const fontStack = CLOCK_FONT_STACKS[c.fontFamily] || CLOCK_FONT_STACKS.mono;
+
+  const vars = {
+    __CLOCK_BG__: bgMode,
+    __CLOCK_BG_STYLE__: bgInlineStyle,
+    __CLOCK_POS__: pos,
+    __CLOCK_CARD_CLASS__: cardClass,
+    __CLOCK_CARD_STYLE__: cardStyle,
+    __CLOCK_LABEL_HIDDEN__: (!labelText || c.compact) ? ' hidden' : '',
+    __CLOCK_LABEL_STYLE__: `color:${escHtmlAttr(accent)};`,
+    __CLOCK_LABEL__: escHtmlAttr(labelText),
+    __CLOCK_TIME_STYLE__: `font-family:${escHtmlAttr(fontStack)};font-size:${fontSize}px;color:${escHtmlAttr(textColor)};`,
+    __CLOCK_TIME__: escHtmlAttr(fmt.timeText),
+    __CLOCK_PERIOD_HIDDEN__: fmt.period ? '' : ' hidden',
+    __CLOCK_PERIOD_STYLE__: `font-size:${Math.max(12, Math.round(fontSize * 0.4))}px;color:${escHtmlAttr(accent)};`,
+    __CLOCK_PERIOD__: escHtmlAttr(fmt.period),
+    __CLOCK_META_HIDDEN__: showMeta ? '' : ' hidden',
+    __CLOCK_DATE_HIDDEN__: showDate ? '' : ' hidden',
+    __CLOCK_DATE__: escHtmlAttr(fmt.dateText),
+    __CLOCK_TZ_HIDDEN__: showTz ? '' : ' hidden',
+    __CLOCK_TZ_STYLE__: `color:${escHtmlAttr(accent)};border-color:${hexToRgba(accent, 0.35)};`,
+    __CLOCK_TZ__: escHtmlAttr(fmt.tzText),
+    __CLOCK_INIT_JSON__: JSON.stringify(baseCfg).replace(/</g, '\\u003c'),
+  };
+  let html = tpl;
+  for (const [k, v] of Object.entries(vars)) html = html.replaceAll(k, v);
+  return html;
+}
+
 function renderObsAlertsHtml(targetProfile, url, mode) {
   const tpl = fs.readFileSync(path.join(UI_DIR, mode === 'mediashare' ? 'source-mediashare.html' : 'source-alerts.html'), 'utf8');
   const fx = store.getFxState();
@@ -838,6 +912,19 @@ const server = http.createServer(async (req, res) => {
       });
       return res.end(html);
     }
+    if (req.method === 'GET' && p === '/source/clock') {
+      const target = resolveObsProfile(url);
+      if (!target && url.searchParams.get('token')) {
+        return sendJson(res, 401, { error: 'invalid_obs_token' });
+      }
+      const html = renderObsClockHtml(target, url);
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+        'content-length': Buffer.byteLength(html),
+      });
+      return res.end(html);
+    }
     if (req.method === 'GET' && p === '/dock') {
       const target = resolveObsProfile(url);
       if (!target && url.searchParams.get('token')) {
@@ -871,7 +958,7 @@ const server = http.createServer(async (req, res) => {
       });
       return res.end(html);
     }
-    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css' || p === '/source-goal.css' || p === '/source-milestones.css' || p === '/source-alerts.css' || p === '/dock.css')) {
+    if (req.method === 'GET' && (p.startsWith('/styles/') || p.startsWith('/js/') || p.startsWith('/i18n/') || p === '/source.css' || p === '/source-goal.css' || p === '/source-milestones.css' || p === '/source-alerts.css' || p === '/source-clock.css' || p === '/dock.css')) {
       return serveStaticFile(res, path.join(UI_DIR, p.slice(1)));
     }
 

@@ -16,12 +16,17 @@
       <span id="totalLabel" class="total-label">__OBS_TOTAL_LABEL__</span>
       <span id="totalVal" class="total-val" style="__OBS_TOTAL_VAL_STYLE__">__OBS_TOTAL_VAL__</span>
     </div>
+    <div id="hudClockRow" class="hud-clock-row" hidden>
+      <span id="hudClockTime" class="hud-clock-time"></span>
+      <span id="hudClockTz" class="hud-clock-tz"></span>
+    </div>
   </section>
 </main>
 <script>window.__INITIAL_OBS__ = __OBS_INIT_JSON__;</script>
 <script type="module">
 import { applySnapshot, remainingAt, formatSeconds, formatClock } from '/js/timer-client.js';
 import { createTimerLink } from '/js/timer-link.js';
+import { formatClockDisplay, nextClockTickDelayMs } from '/js/clock-format.js';
 
 const qs = new URLSearchParams(window.location.search);
 const bgOverride = qs.get('bg');
@@ -40,6 +45,11 @@ const totalRow = document.getElementById('totalRow');
 const totalLabel = document.getElementById('totalLabel');
 const totalVal = document.getElementById('totalVal');
 const creditToast = document.getElementById('creditToast');
+const hudClockRow = document.getElementById('hudClockRow');
+const hudClockTime = document.getElementById('hudClockTime');
+const hudClockTz = document.getElementById('hudClockTz');
+const hudClockQueryOn = qs.get('clock') === '1';
+let hudClockTimer = null;
 
 const INIT = window.__INITIAL_OBS__ || null;
 const defaultCfg = { timerName: 'Stream Timer', totalName: 'Total Added', showTimer: true, showTotal: true, showRush: true, bgMode: 'dark', bgColor: '#00ff00', textColor: '#ffffff', accentColor: '#2997ff', fontSize: 42, position: 'bottom-left', opacity: 92, popup: true, rushOn: false, rushLv: 1 };
@@ -84,6 +94,27 @@ function applyStyle() {
     totalVal.textContent = txt;
     totalRow.dataset.value = txt;
   }
+  syncHudClock();
+}
+
+function syncHudClock() {
+  const show = hudClockQueryOn || Boolean(cfg.clock && cfg.clock.showInTimerHud);
+  if (!show) {
+    hudClockRow.hidden = true;
+    if (hudClockTimer) { clearTimeout(hudClockTimer); hudClockTimer = null; }
+    return;
+  }
+  hudClockRow.hidden = false;
+  const clkCfg = cfg.clock || {};
+  const f = formatClockDisplay(new Date(), clkCfg);
+  hudClockTime.textContent = f.period ? `${f.timeText} ${f.period}` : f.timeText;
+  hudClockTz.textContent = clkCfg.showTimezone !== false ? f.tzText : '';
+  hudClockTz.hidden = !hudClockTz.textContent;
+  if (hudClockTimer) clearTimeout(hudClockTimer);
+  hudClockTimer = setTimeout(() => {
+    hudClockTimer = null;
+    syncHudClock();
+  }, nextClockTickDelayMs(Date.now(), clkCfg.showSeconds !== false));
 }
 
 function showPopup(deltaMs) {

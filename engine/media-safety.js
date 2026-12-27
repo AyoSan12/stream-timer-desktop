@@ -251,7 +251,7 @@ export function createBlocklistStore({ dataDir, logger = () => {} }) {
       try {
         await assertPublicUrl(cleanFeed);
         const res = await fetch(cleanFeed, {
-          headers: { accept: 'application/json', 'user-agent': 'StreamTimer/1.3.0' },
+          headers: { accept: 'application/json', 'user-agent': 'StreamTimer/1.3.1' },
           signal: AbortSignal.timeout(10_000),
         });
         if (!res.ok) throw new Error(`http_${res.status}`);
@@ -414,7 +414,7 @@ export function createAiMediaAuditor({ getApiKey, cachePath = null, logger = () 
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${apiKey}`,
-        'user-agent': 'StreamTimer/1.3.0',
+        'user-agent': 'StreamTimer/1.3.1',
       },
       body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0 }),
       signal: AbortSignal.timeout(12_000),

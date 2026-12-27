@@ -21,7 +21,7 @@ import {
   sanitizeBoardStyle, sanitizeMilestones, computeGoalProgress,
 } from './goals.js';
 import { roundCurrency } from './fx.js';
-import { DEFAULT_OVERLAY_CONFIG } from './profiles.js';
+import { DEFAULT_OVERLAY_CONFIG, DEFAULT_CLOCK_OVERLAY_CONFIG } from './profiles.js';
 import { nowMs } from './clock.js';
 
 function withImmediateTx(db, fn) {
@@ -305,11 +305,72 @@ export function deleteDonations(db, { eventIds, subtractFromTimer = false, opId 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ALLOWED_BG = new Set(['dark', 'transparent', 'chroma', 'color']);
 const ALLOWED_POS = new Set(['bottom-left', 'bottom-right', 'top-left', 'top-right', 'center']);
+const ALLOWED_CLOCK_FORMATS = new Set(['24h', '12h']);
+const ALLOWED_DATE_FORMATS = new Set(['short', 'long', 'iso', 'numeric']);
+const ALLOWED_CLOCK_FONTS = new Set(['mono', 'sans', 'rounded', 'serif']);
+
+function isValidTimeZone(tz) {
+  if (typeof tz !== 'string') return false;
+  const s = tz.trim();
+  if (!s) return false;
+  if (s === 'auto') return true;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: s });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeClockOverlayConfig(patch = {}, base = DEFAULT_CLOCK_OVERLAY_CONFIG) {
+  const b = { ...DEFAULT_CLOCK_OVERLAY_CONFIG, ...(base && typeof base === 'object' ? base : {}) };
+  const p = patch && typeof patch === 'object' ? patch : {};
+  const bool = (v, fb) => (typeof v === 'boolean' ? v : fb);
+  const hex = (v, fb) => (typeof v === 'string' && HEX_COLOR_RE.test(v.trim()) ? v.trim() : fb);
+  const intR = (v, min, max, fb) => {
+    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    return typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
+  };
+  const tzRaw = typeof p.timezone === 'string' ? p.timezone.trim().slice(0, 64) : '';
+  return {
+    format: ALLOWED_CLOCK_FORMATS.has(p.format) ? p.format : b.format,
+    showSeconds: bool(p.showSeconds, b.showSeconds),
+    showDate: bool(p.showDate, b.showDate),
+    dateFormat: ALLOWED_DATE_FORMATS.has(p.dateFormat) ? p.dateFormat : b.dateFormat,
+    showTimezone: bool(p.showTimezone, b.showTimezone),
+    timezone: tzRaw && isValidTimeZone(tzRaw) ? tzRaw : b.timezone,
+    label: typeof p.label === 'string' ? p.label.trim().slice(0, 40) : b.label,
+    bgMode: ALLOWED_BG.has(p.bgMode) ? p.bgMode : b.bgMode,
+    bgColor: hex(p.bgColor, b.bgColor),
+    cardBg: hex(p.cardBg, b.cardBg),
+    textColor: hex(p.textColor, b.textColor),
+    accentColor: hex(p.accentColor, b.accentColor),
+    fontFamily: ALLOWED_CLOCK_FONTS.has(p.fontFamily) ? p.fontFamily : b.fontFamily,
+    fontSize: intR(p.fontSize, 18, 96, b.fontSize),
+    scale: intR(p.scale, 50, 200, b.scale),
+    opacity: intR(p.opacity, 0, 100, b.opacity),
+    position: ALLOWED_POS.has(p.position) ? p.position : b.position,
+    compact: bool(p.compact, b.compact),
+    showInTimerHud: bool(p.showInTimerHud, b.showInTimerHud),
+  };
+}
 
 export function readOverlayConfig(db) {
   const row = db.prepare('SELECT config_json, updated_at_ms FROM timer_overlay_config WHERE id = 1').get();
-  if (!row) return { ...DEFAULT_OVERLAY_CONFIG, updatedAtMs: 0 };
-  return { ...DEFAULT_OVERLAY_CONFIG, ...JSON.parse(row.config_json), updatedAtMs: Number(row.updated_at_ms) };
+  if (!row) {
+    return {
+      ...DEFAULT_OVERLAY_CONFIG,
+      clock: { ...DEFAULT_CLOCK_OVERLAY_CONFIG },
+      updatedAtMs: 0,
+    };
+  }
+  const parsed = JSON.parse(row.config_json || '{}');
+  return {
+    ...DEFAULT_OVERLAY_CONFIG,
+    ...parsed,
+    clock: sanitizeClockOverlayConfig(parsed.clock, DEFAULT_CLOCK_OVERLAY_CONFIG),
+    updatedAtMs: Number(row.updated_at_ms),
+  };
 }
 
 export function updateOverlayConfig(db, patch = {}) {
@@ -336,6 +397,9 @@ export function updateOverlayConfig(db, patch = {}) {
     popup: bool(patch.popup, base.popup),
     rushOn: bool(patch.rushOn, base.rushOn),
     rushLv: intR(patch.rushLv, 1, 10, base.rushLv),
+    clock: patch.clock && typeof patch.clock === 'object'
+      ? sanitizeClockOverlayConfig(patch.clock, base.clock)
+      : sanitizeClockOverlayConfig(base.clock, DEFAULT_CLOCK_OVERLAY_CONFIG),
   };
   const now = nowMs();
   db.prepare(

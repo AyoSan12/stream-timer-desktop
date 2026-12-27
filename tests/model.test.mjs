@@ -35,6 +35,9 @@ import {
   isAiVerdictFlagged,
   createBlocklistStore,
 } from '../engine/media-safety.js';
+import { sanitizeClockOverlayConfig } from '../engine/mutation.js';
+import { DEFAULT_CLOCK_OVERLAY_CONFIG } from '../engine/profiles.js';
+import { formatClockDisplay, nextClockTickDelayMs, isValidIanaTimeZone } from '../ui/js/clock-format.js';
 import { assert, eq, runCases, summarize } from './harness.mjs';
 
 const cases = [];
@@ -737,6 +740,160 @@ cases.push({
     }
 
     return { safetyRules: 'ok', blocklist: 'ok' };
+  },
+});
+
+cases.push({
+  id: 'M13-clock-overlay-config-and-formatter',
+  fn() {
+    // 1. Default config & sanitizer clamping + invalid timezone fallback
+    eq(DEFAULT_CLOCK_OVERLAY_CONFIG.format, '24h', 'default clock format is 24h');
+    eq(DEFAULT_CLOCK_OVERLAY_CONFIG.bgMode, 'transparent', 'default clock bgMode is transparent');
+    const san = sanitizeClockOverlayConfig({
+      format: '12h',
+      showSeconds: false,
+      dateFormat: 'iso',
+      timezone: 'Invalid/Zone_XYZ',
+      fontSize: 999,
+      scale: 10,
+      opacity: -5,
+      label: '   ',
+      bgMode: 'chroma',
+      position: 'top-right',
+    });
+    eq(san.format, '12h', '12h format kept');
+    eq(san.showSeconds, false, 'showSeconds false kept');
+    eq(san.dateFormat, 'iso', 'iso dateFormat kept');
+    eq(san.timezone, 'auto', 'invalid timezone falls back to auto');
+    eq(san.fontSize, 96, 'fontSize clamped to 96');
+    eq(san.scale, 50, 'scale clamped to 50');
+    eq(san.opacity, 0, 'opacity clamped to 0');
+    eq(san.label, '', 'empty label allowed');
+    eq(san.bgMode, 'chroma', 'chroma bgMode kept');
+    eq(san.position, 'top-right', 'top-right position kept');
+
+    // 2. Timezone validator + pure formatter (UTC vs Asia/Jakarta)
+    assert(isValidIanaTimeZone('Asia/Jakarta'), 'Asia/Jakarta is valid IANA zone');
+    assert(!isValidIanaTimeZone('auto'), 'auto is handled separately from IANA zone');
+    assert(!isValidIanaTimeZone('Mars/Olympus'), 'fake zone rejected');
+
+    const midnightUtc = new Date('2026-12-26T00:05:09.250Z');
+    const f24 = formatClockDisplay(midnightUtc, { format: '24h', showSeconds: true, dateFormat: 'iso', timezone: 'UTC' });
+    eq(f24.timeText, '00:05:09', '24h uses h23 midnight 00:05:09 (never 24:05:09)');
+    eq(f24.period, '', '24h has empty period');
+    eq(f24.dateText, '2026-12-26', 'ISO date exact');
+    eq(f24.tzText, 'UTC', 'UTC timezone label exact');
+
+    const f12 = formatClockDisplay(midnightUtc, { format: '12h', showSeconds: false, dateFormat: 'numeric', timezone: 'UTC' });
+    eq(f12.timeText, '12:05', '12h midnight without seconds formats as 12:05');
+    eq(f12.period, 'AM', '12h midnight period is AM');
+    eq(f12.dateText, '26/12/2026', 'numeric DD/MM/YYYY exact');
+
+    const fWib = formatClockDisplay(midnightUtc, { format: '24h', showSeconds: false, dateFormat: 'iso', timezone: 'Asia/Jakarta' });
+    eq(fWib.timeText, '07:05', 'Asia/Jakarta shifts UTC+7 correctly');
+    assert(fWib.tzText.length > 0, 'timezone label non-empty for Asia/Jakarta');
+
+    // 3. Aligned setTimeout tick delays (no 60fps polling)
+    const dSec = nextClockTickDelayMs(1700000000250, true);
+    eq(dSec, 765, 'second-aligned delay matches next second + 15ms buffer');
+    const dMin = nextClockTickDelayMs(1700000000000, false);
+    assert(dMin >= 200 && dMin <= 60025, `minute-aligned delay in valid range (${dMin}ms)`);
+
+    return { clockConfig: 'ok', clockFormat: 'ok' };
+  },
+});
+
+cases.push({
+  id: 'M14-ui-wcag-contrast-and-i18n-parity',
+  async fn() {
+    // 1. Parse Light & Dark color tokens from ui/styles/tokens.css and verify WCAG 2.1 AA >= 4.5:1
+    const tokensCss = fs.readFileSync('ui/styles/tokens.css', 'utf8');
+    const parseBlock = (re) => {
+      const m = tokensCss.match(re);
+      assert(m, `tokens.css block missing: ${re}`);
+      const out = {};
+      for (const line of m[1].matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+        out[line[1]] = line[2].toLowerCase();
+      }
+      return out;
+    };
+    const light = parseBlock(/:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\}/);
+    const dark = parseBlock(/\[data-theme="dark"\]\s*\{([\s\S]*?)\}/);
+    const lum = (hex) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a, b) => {
+      const l1 = lum(a), l2 = lum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const checks = [
+      ['light --fg/--bg', light['--fg'], light['--bg']],
+      ['light --fg-2/--surface', light['--fg-2'], light['--surface']],
+      ['light --muted/--surface', light['--muted'], light['--surface']],
+      ['light --meta/--surface', light['--meta'], light['--surface']],
+      ['light --meta/--bg', light['--meta'], light['--bg']],
+      ['light --accent-text/--surface', light['--accent-text'], light['--surface']],
+      ['light --success/--bg', light['--success'], light['--bg']],
+      ['light --danger/--surface', light['--danger'], light['--surface']],
+      ['light #fff/--accent', '#ffffff', light['--accent']],
+      ['light #fff/--danger-fill', '#ffffff', light['--danger-fill']],
+      ['dark --fg/--bg', dark['--fg'], dark['--bg']],
+      ['dark --fg-2/--surface', dark['--fg-2'], dark['--surface']],
+      ['dark --muted/--surface-2', dark['--muted'], dark['--surface-2']],
+      ['dark --meta/--surface', dark['--meta'], dark['--surface']],
+      ['dark --meta/--bg', dark['--meta'], dark['--bg']],
+      ['dark --accent-text/--surface', dark['--accent-text'], dark['--surface']],
+      ['dark --accent-text/--surface-2', dark['--accent-text'], dark['--surface-2']],
+      ['dark --danger/--surface', dark['--danger'], dark['--surface']],
+      ['dark #fff/--accent', '#ffffff', dark['--accent']],
+      ['dark #fff/--danger-fill', '#ffffff', dark['--danger-fill']],
+    ];
+    for (const [label, a, b] of checks) {
+      assert(a && b, `Missing token for WCAG check: ${label}`);
+      const r = ratio(a, b);
+      assert(r >= 4.5, `WCAG AA failed for ${label}: ${r.toFixed(2)}:1 (${a} on ${b})`);
+    }
+
+    // 2. 100% i18n key parity across all 8 languages + zero empty values
+    const { LOCALES, LANGUAGE_META } = await import('../ui/i18n/locales.js');
+    const enKeys = Object.keys(LOCALES.en);
+    eq(LANGUAGE_META.length, 8, '8 languages defined');
+    for (const meta of LANGUAGE_META) {
+      const dict = LOCALES[meta.code];
+      assert(dict, `Missing LOCALES block for ${meta.code}`);
+      const missing = enKeys.filter((k) => !(k in dict));
+      const empty = enKeys.filter((k) => !String(dict[k] ?? '').trim());
+      eq(missing.length, 0, `Locale ${meta.code} missing keys: ${missing.join(', ')}`);
+      eq(empty.length, 0, `Locale ${meta.code} empty keys: ${empty.join(', ')}`);
+    }
+
+    // 3. CSS & HTML accessibility/hygiene invariants
+    const appCss = fs.readFileSync('ui/styles/app.css', 'utf8');
+    const dockCss = fs.readFileSync('ui/dock.css', 'utf8');
+    const indexHtml = fs.readFileSync('ui/index.html', 'utf8');
+    assert(appCss.includes(':focus-visible'), 'app.css includes :focus-visible rules');
+    assert(appCss.includes('scroll-padding-bottom'), 'app.css includes scroll-padding-bottom');
+    assert(appCss.includes('body.has-mini-player .toast-message'), 'app.css offsets toast above mini-player');
+    assert(dockCss.includes(':focus-visible'), 'dock.css includes :focus-visible rules');
+    assert(dockCss.includes('prefers-reduced-motion'), 'dock.css respects prefers-reduced-motion');
+
+    // Every .seg-btn inside .segmented[role="tablist"] must have role="tab" & aria-selected
+    let tablistBtnsMissing = 0;
+    for (const m of indexHtml.matchAll(/<div\s+class="segmented"\s+role="tablist"[^>]*>([\s\S]*?)<\/div>/g)) {
+      for (const b of m[1].matchAll(/<button\b[^>]*class="[^"]*seg-btn[^"]*"[^>]*>/g)) {
+        if (!/role="tab"/.test(b[0]) || !/aria-selected=/.test(b[0])) tablistBtnsMissing++;
+      }
+    }
+    eq(tablistBtnsMissing, 0, 'Every segmented tablist button has role="tab" and aria-selected');
+
+    const inlineStyles = [...indexHtml.matchAll(/\sstyle="([^"]*)"/g)].map((m) => m[1]);
+    assert(inlineStyles.length < 15, `Static inline styles kept minimal in index.html (found ${inlineStyles.length})`);
+
+    return { wcagPairs: checks.length, locales: LANGUAGE_META.length, keysPerLocale: enKeys.length, inlineStyles: inlineStyles.length };
   },
 });
 

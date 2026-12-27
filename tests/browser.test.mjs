@@ -330,11 +330,15 @@ cases.push({
     await page.screenshot({ path: path.join(evDir, '18-settings-currency-switcher-dark.png') });
     await page.selectOption('#setBaseCurSelect', 'EUR');
     await page.locator('#setBaseCurApplyBtn').click();
+    await page.waitForSelector('#confirmActionDialog[open]', { timeout: 2000 });
+    await page.locator('#cfmDlgOkBtn').click();
     // Wait on the badge itself: the post-apply workspace re-hydrate can outlast a fixed sleep on a busy machine.
     await page.waitForFunction(() => document.getElementById('setBaseCurBadge')?.textContent === 'EUR', null, { timeout: 5000 }).catch(() => {});
     eq(await page.locator('#setBaseCurBadge').textContent(), 'EUR', 'Applied EUR operating currency from Settings -> Currency & FX');
     await page.selectOption('#setBaseCurSelect', 'USD');
     await page.locator('#setBaseCurApplyBtn').click();
+    await page.waitForSelector('#confirmActionDialog[open]', { timeout: 2000 });
+    await page.locator('#cfmDlgOkBtn').click();
     await page.waitForTimeout(300);
 
     await page.locator('#nav-timer').click();
@@ -377,11 +381,14 @@ cases.push({
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(evDir, '14-settings-software-update-dark.png') });
 
-    // 2. Scroll down 420px on Integrations -> Webhooks and verify Unified Single 52px Toolbar stays pinned at top: 0 with ONLY 1 brand logo!
+    // 2. Scroll down 420px inside Integrations -> Webhooks pane and verify Unified 46px Toolbar stays pinned at top: 0 with ONLY 1 brand logo!
     await page.locator('#nav-integrations').click();
     await page.locator('[data-integ-tab="webhooks"]').click();
     await page.waitForTimeout(250);
-    await page.evaluate(() => window.scrollTo(0, 420));
+    await page.evaluate(() => {
+      const sc = document.getElementById('integPanelWebhooks');
+      if (sc) sc.scrollTop = 420;
+    });
     await page.waitForTimeout(150);
 
     const chrome = await page.evaluate(() => {
@@ -390,8 +397,10 @@ cases.push({
       const brandMark = document.getElementById('brandMark').getBoundingClientRect();
       const hasMiniClock = Boolean(document.getElementById('headerMiniClock'));
       const winCtrlVisible = !document.getElementById('topbarWinControls').hidden;
+      const sc = document.getElementById('integPanelWebhooks');
       return {
         scrollY: Math.round(window.scrollY),
+        paneScrollTop: sc ? Math.round(sc.scrollTop) : 0,
         tbHidden,
         topbarTop: Math.round(topbar.top),
         topbarHeight: Math.round(topbar.height),
@@ -401,10 +410,11 @@ cases.push({
       };
     });
 
-    assert(chrome.scrollY > 100, `Page actually scrolled (${chrome.scrollY}px)`);
+    assert(chrome.paneScrollTop > 100, `Inner pane actually scrolled (${chrome.paneScrollTop}px)`);
+    eq(chrome.scrollY, 0, 'Locked 100vh shell keeps window scrollY pinned at 0');
     assert(chrome.tbHidden, 'Separate onboarding titlebar hidden in workspace (ZERO duplicate logos!)');
     eq(chrome.topbarTop, 0, 'Unified Apple toolbar stays pinned at top: 0 during scroll');
-    eq(chrome.topbarHeight, 52, 'Unified Apple toolbar height is crisp 52px');
+    eq(chrome.topbarHeight, 46, 'Unified Apple toolbar height is crisp 46px');
     assert(chrome.brandLeft >= 16, `Single top-left brand logo has generous frame inset (${chrome.brandLeft}px)`);
     assert(!chrome.hasMiniClock, 'Removed headerMiniClock so nav stays rock-solid centered');
     assert(chrome.winCtrlVisible, 'Inline native window controls visible inside unified toolbar');
@@ -489,7 +499,7 @@ cases.push({
     eq(await page.locator('#setPayoutCurSelect').inputValue(), '', 'Payout currency defaults to Off');
     await page.selectOption('#setPayoutCurSelect', 'IDR');
     await page.waitForTimeout(350);
-    eq(await page.locator('#setPayoutCurBadge').textContent(), 'IDR Live', 'Badge updates to IDR Live');
+    eq(await page.locator('#setPayoutCurBadge').textContent(), 'IDR Baseline', 'Badge truthfully shows IDR Baseline when FX auto-fetch is offline');
     assert((await page.locator('#setPayoutCurHint').textContent()).includes('1 USD ='), 'Live conversion rate hint shown');
     await page.screenshot({ path: path.join(evDir, '19-settings-payout-currency-dark.png') });
 
@@ -654,7 +664,8 @@ cases.push({
     await page.waitForTimeout(250);
     const hdrGeo = await page.evaluate(() => {
       const head = document.querySelector('#view-goals .view-head');
-      const sub = head.querySelector('.view-sub').getBoundingClientRect();
+      const subEl = head.querySelector('.view-sub');
+      const sub = (subEl && getComputedStyle(subEl).display !== 'none' ? subEl : head.querySelector('.view-title')).getBoundingClientRect();
       const seg = head.querySelector('.segmented').getBoundingClientRect();
       return {
         segHeight: Math.round(seg.height),
@@ -851,6 +862,8 @@ cases.push({
     await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
     await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
 
+    const ui8PageErrors = [];
+    page.on('pageerror', (e) => ui8PageErrors.push(e.message));
     const bootJson = await (await fetch(`${eng.base}/api/app/bootstrap`)).json();
     const profId = bootJson.activeProfile.id;
     const tok = bootJson.activeProfile.readToken;
@@ -863,7 +876,8 @@ cases.push({
     await page.waitForTimeout(300);
     const hdr = await page.evaluate(() => {
       const head = document.querySelector('#view-alerts .view-head');
-      const sub = head.querySelector('.view-sub').getBoundingClientRect();
+      const subEl = head.querySelector('.view-sub');
+      const sub = (subEl && getComputedStyle(subEl).display !== 'none' ? subEl : head.querySelector('.view-title')).getBoundingClientRect();
       const seg = head.querySelector('.segmented').getBoundingClientRect();
       return { segH: Math.round(seg.height), noOverlap: sub.right <= seg.left - 8, tabs: head.querySelectorAll('[data-alert-tab]').length };
     });
@@ -955,7 +969,18 @@ cases.push({
     await obs.waitForFunction(() => [...document.querySelectorAll('.slide-img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 5000 });
     await obs.waitForTimeout(500);
     await obs.screenshot({ path: path.join(evDir, '33-obs-alerts-x-slideshow-transparent.png'), omitBackground: true });
-    await page.waitForFunction(() => document.getElementById('alNowState').textContent === 'Playing', null, { timeout: 3000 });
+    await page.bringToFront();
+    await page.waitForFunction(() => document.getElementById('alNowState').textContent === 'Playing', null, { polling: 100, timeout: 5000 }).catch(async (err) => {
+      const qSnap = await (await fetch(`${eng.base}/api/alerts/queue`)).json().catch(() => null);
+      const dom = await page.evaluate(() => ({
+        alNowState: document.getElementById('alNowState')?.textContent,
+        alPauseBtn: document.getElementById('alPauseBtn')?.textContent,
+        alQueuePill: document.getElementById('alQueuePill')?.textContent,
+        connLabel: document.getElementById('connLabel')?.textContent,
+        activeView: document.querySelector('.view.active')?.id,
+      }));
+      throw new Error(`${err.message} | dom=${JSON.stringify(dom)} | backend=${JSON.stringify({ paused: qSnap?.paused, cur: qSnap?.current?.gifterName, pending: qSnap?.pendingCount, dur: qSnap?.current?.durationMs })} | pageErrors=${JSON.stringify(ui8PageErrors)}`);
+    });
     await page.screenshot({ path: path.join(evDir, '30b-alerts-now-playing-dark.png') });
     await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
     await page.waitForTimeout(280);
@@ -1030,6 +1055,436 @@ cases.push({
     await obs.close();
     await ctx.close();
     return { alertsView: true, overlaySlideshow: true, payloadInspector: true, dockAlerts: true };
+  },
+});
+
+cases.push({
+  id: 'UI9-clock-overlay-obs-tab-live-tick-and-zero-flash',
+  async fn() {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 760 } });
+    const page = await ctx.newPage();
+    await page.goto(eng.base, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(450);
+
+    // 1. Navigate to OBS Studio Hub & verify single-row 6-tab header without overlap
+    await page.locator('#nav-overlay').click();
+    await page.waitForTimeout(250);
+    const hdr = await page.evaluate(() => {
+      const head = document.querySelector('#view-overlay .view-head');
+      const subEl = head.querySelector('.view-sub');
+      const sub = (subEl && getComputedStyle(subEl).display !== 'none' ? subEl : head.querySelector('.view-title')).getBoundingClientRect();
+      const seg = head.querySelector('.segmented').getBoundingClientRect();
+      return {
+        segH: Math.round(seg.height),
+        noOverlap: sub.right <= seg.left - 8,
+        tabs: head.querySelectorAll('[data-obs-tab]').length,
+      };
+    });
+    eq(hdr.tabs, 6, 'OBS Studio Hub has 6 tabs including Clock');
+    assert(hdr.segH <= 44, `OBS Studio segmented header stays single-row (${hdr.segH}px)`);
+    assert(hdr.noOverlap, 'OBS Studio subtitle never overlaps segmented tabs');
+
+    // 2. Open Clock tab, verify URL box & accessibility, capture Dark & Light screenshots
+    await page.locator('[data-obs-tab="clock"]').click();
+    await page.waitForTimeout(300);
+    assert((await page.locator('#obsClockUrlBox').textContent()).includes('/source/clock'), 'Clock URL box shows /source/clock');
+    const a11y = await page.evaluate(ACCESSIBILITY_PROBE);
+    eq(a11y.unlabelled.length, 0, `OBS Clock tab unlabelled controls: ${a11y.unlabelled.join(', ')}`);
+
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '37-obs-studio-clock-dark.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(evDir, '37b-obs-studio-clock-light.png') });
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+
+    // 3. Configure transparent + top-right + 24h + seconds + date + tz via UI
+    const bootJson = await (await fetch(`${eng.base}/api/app/bootstrap`)).json();
+    const profId = bootJson.activeProfile.id;
+    const tok = bootJson.activeProfile.readToken;
+    await fetch(`${eng.base}/api/overlay-config`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        clock: {
+          format: '24h',
+          showSeconds: true,
+          showDate: true,
+          showTimezone: true,
+          timezone: 'auto',
+          bgMode: 'transparent',
+          position: 'center',
+          compact: false,
+          opacity: 92,
+          scale: 100,
+          label: 'LOCAL TIME',
+        },
+      }),
+    });
+
+    // 4. Open /source/clock and check Frame-1 true alpha-0 + zero rAF + 1s aligned setTimeout tick
+    const clkPage = await ctx.newPage();
+    await clkPage.setViewportSize({ width: 420, height: 180 });
+    await clkPage.addInitScript(() => {
+      window.__clkFrame1 = null;
+      const capture = () => {
+        const html = document.documentElement;
+        const body = document.body;
+        const stage = document.getElementById('stage');
+        if (html && body && stage) {
+          window.__clkFrame1 = {
+            htmlBg: html.dataset.bg,
+            stagePos: stage.dataset.pos,
+            htmlColor: getComputedStyle(html).backgroundColor,
+            bodyColor: getComputedStyle(body).backgroundColor,
+          };
+        }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', capture, { once: true });
+      else capture();
+    });
+    const clockUrl = `${eng.base}/source/clock?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}`;
+    await clkPage.goto(clockUrl, { waitUntil: 'domcontentloaded' });
+    await clkPage.waitForTimeout(250);
+    const f1 = await clkPage.evaluate(() => window.__clkFrame1);
+    eq(f1.htmlBg, 'transparent', '/source/clock Frame-1 data-bg is transparent');
+    eq(f1.stagePos, 'center', '/source/clock Frame-1 data-pos is center');
+    eq(f1.htmlColor, 'rgba(0, 0, 0, 0)', '/source/clock Frame-1 <html> is true alpha-0');
+    eq(f1.bodyColor, 'rgba(0, 0, 0, 0)', '/source/clock Frame-1 <body> is true alpha-0');
+
+    const meta1 = await clkPage.evaluate(() => ({ ...window.__CLOCK_META__ }));
+    eq(meta1.tickMode, 'setTimeout', '/source/clock uses setTimeout');
+    eq(meta1.usesRaf, false, '/source/clock does not use requestAnimationFrame');
+    assert(/^\d{2}:\d{2}:\d{2}$/.test(meta1.lastTime), `24h clock with seconds renders HH:MM:SS (${meta1.lastTime})`);
+    await clkPage.waitForTimeout(1250);
+    const meta2 = await clkPage.evaluate(() => ({ ...window.__CLOCK_META__ }));
+    assert(meta2.tickCount > meta1.tickCount, `clock ticked via 1s setTimeout (${meta1.tickCount} -> ${meta2.tickCount})`);
+    await clkPage.screenshot({ path: path.join(evDir, '38-obs-clock-transparent.png'), omitBackground: true });
+
+    // 5. Live SSE config update: switch to 12h + hide seconds + compact without reloading
+    await fetch(`${eng.base}/api/overlay-config`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ clock: { format: '12h', showSeconds: false, showDate: false, showTimezone: true } }),
+    });
+    await clkPage.waitForFunction(() => !document.getElementById('clockPeriod').hidden, null, { timeout: 3000 });
+    const live12 = await clkPage.evaluate(() => ({
+      time: document.getElementById('clockTime').textContent,
+      period: document.getElementById('clockPeriod').textContent,
+      dateHidden: document.getElementById('clockDate').hidden,
+      tzHidden: document.getElementById('clockTz').hidden,
+    }));
+    assert(/^\d{2}:\d{2}$/.test(live12.time), `12h live SSE update hides seconds (${live12.time})`);
+    assert(live12.period === 'AM' || live12.period === 'PM', `12h period visible (${live12.period})`);
+    eq(live12.dateHidden, true, 'date hidden live via SSE');
+    eq(live12.tzHidden, false, 'timezone remains visible live via SSE');
+
+    // 6. ?compact=1 query mode & optional /source?clock=1 HUD clock (zero regression on /source)
+    await clkPage.goto(`${clockUrl}&compact=1`, { waitUntil: 'domcontentloaded' });
+    await clkPage.waitForTimeout(200);
+    assert(await clkPage.evaluate(() => document.getElementById('card').classList.contains('is-compact')), '?compact=1 applies is-compact');
+
+    await clkPage.goto(`${eng.base}/source?profile=${encodeURIComponent(profId)}&token=${encodeURIComponent(tok)}&clock=1`, { waitUntil: 'domcontentloaded' });
+    await clkPage.waitForTimeout(200);
+    assert(await clkPage.evaluate(() => !document.getElementById('hudClockRow').hidden && /\d{2}:\d{2}/.test(document.getElementById('hudClockTime').textContent)), '/source?clock=1 shows compact HUD clock');
+
+    await clkPage.close();
+    await ctx.close();
+    return { clockTab: true, alphaZero: true, setTimeoutTick: true, liveSse: true, compactAndHud: true };
+  },
+});
+
+cases.push({
+  id: 'UI10-ux-polish-toast-collision-focus-aria-and-i18n',
+  async fn() {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`${eng.base}/?desktop=1&theme=dark`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
+    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
+
+    // 1. Toast + Mini Media Player active simultaneously: verify ZERO vertical overlap
+    await page.locator('#nav-finance').click();
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      document.body.classList.add('has-mini-player');
+      const mp = document.getElementById('miniMediaBar');
+      mp.hidden = false;
+      const toast = document.getElementById('toast');
+      toast.textContent = 'Payout currency updated to IDR (Indonesian Rupiah)';
+      toast.classList.add('toast-visible');
+    });
+    await page.waitForTimeout(320);
+    const gapInfo = await page.evaluate(() => {
+      const mp = document.getElementById('miniMediaBar');
+      const toast = document.getElementById('toast');
+      const tRect = toast.getBoundingClientRect();
+      const mRect = mp.getBoundingClientRect();
+      return {
+        toastBottom: Math.round(tRect.bottom),
+        miniTop: Math.round(mRect.top),
+        gap: Math.round(mRect.top - tRect.bottom),
+      };
+    });
+    assert(gapInfo.gap >= 6, `Toast must float cleanly above Mini Media Player (gap=${gapInfo.gap}px, toastBottom=${gapInfo.toastBottom}, miniTop=${gapInfo.miniTop})`);
+    await page.evaluate(() => {
+      document.body.classList.remove('has-mini-player');
+      document.getElementById('miniMediaBar').hidden = true;
+      document.getElementById('toast').classList.remove('toast-visible');
+    });
+
+    // 2. WAI-ARIA keyboard ArrowRight/ArrowLeft + aria-selected + :focus-visible inside segmented tablist
+    await page.locator('#nav-timer').click();
+    await page.waitForTimeout(150);
+    const firstTab = page.locator('#view-timer .segmented [role="tab"]').first();
+    await firstTab.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(100);
+    const tabState = await page.evaluate(() => {
+      const tabs = [...document.querySelectorAll('#view-timer .segmented [role="tab"]')];
+      const active = tabs[1];
+      return {
+        selected0: tabs[0].getAttribute('aria-selected'),
+        selected1: active.getAttribute('aria-selected'),
+        focused1: document.activeElement === active,
+        outlineWidth: getComputedStyle(active).outlineWidth,
+      };
+    });
+    eq(tabState.selected0, 'false', 'First tab deselected after ArrowRight');
+    eq(tabState.selected1, 'true', 'Second tab selected after ArrowRight');
+    eq(tabState.focused1, true, 'Focus moved to second tab after ArrowRight');
+
+    // 3. Localized rendering & zero horizontal overflow across ja and id on newly translated views
+    for (const lang of ['ja', 'id']) {
+      await page.evaluate(async (l) => {
+        const mod = await import('/i18n/index.js');
+        mod.setLanguage(l);
+      }, lang);
+      for (const viewId of ['timer', 'goals', 'alerts', 'overlay']) {
+        await page.locator(`#nav-${viewId}`).click();
+        await page.waitForTimeout(160);
+        if (viewId === 'alerts') await page.locator('[data-alert-tab="queue"]').click();
+        if (viewId === 'overlay') await page.locator('[data-obs-tab="clock"]').click();
+        await page.waitForTimeout(120);
+        const layout = await page.evaluate(() => ({
+          scrollW: document.documentElement.scrollWidth,
+          clientW: document.documentElement.clientWidth,
+          segH: Math.round(document.querySelector('.view.active .segmented')?.getBoundingClientRect().height || 0),
+        }));
+        assert(layout.scrollW <= layout.clientW + 2, `No horizontal overflow in ${lang}/${viewId} (${layout.scrollW} > ${layout.clientW})`);
+        assert(layout.segH <= 46, `Single-row segmented tabs in ${lang}/${viewId} (height=${layout.segH}px)`);
+      }
+      const kickerTxt = await page.locator('.sidebar-kicker').first().textContent();
+      if (lang === 'ja') eq(kickerTxt.trim(), '配信ツール', 'Sidebar kicker localized in Japanese');
+      if (lang === 'id') eq(kickerTxt.trim(), 'Alat Stream', 'Sidebar kicker localized in Indonesian');
+    }
+
+    // 4. Onboarding currency quick-pills grid = 4 columns (clean 4x2 symmetry)
+    const gridCols = await page.evaluate(() => {
+      document.getElementById('onboardingRoot').hidden = false;
+      document.getElementById('obStep0').hidden = true;
+      document.getElementById('obStep1').hidden = false;
+      const cols = getComputedStyle(document.getElementById('obCurQuickRow')).gridTemplateColumns.split(' ').filter(Boolean).length;
+      document.getElementById('onboardingRoot').hidden = true;
+      return cols;
+    });
+    eq(gridCols, 4, 'Onboarding currency quick-pills use symmetrical 4-column grid');
+
+    await ctx.close();
+    return { toastGapPx: gapInfo.gap, ariaKeyboard: true, i18nNoOverflow: true, onboardingGridCols: gridCols };
+  },
+});
+
+cases.push({
+  id: 'UI11-multi-scenario-unslop-shell-deeplinks-profile-switch-and-resize',
+  async fn() {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    await page.goto(`${eng.base}/?desktop=1&theme=dark`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 6000 });
+    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 });
+    await page.waitForTimeout(300);
+
+    // 1. Pre-Flight deep-link clicks route to exact sub-tabs
+    await page.locator('#nav-home').click();
+    await page.waitForTimeout(200);
+    await page.locator('#homeReadinessList .check-row', { hasText: 'Live Exchange Rates' }).click();
+    await page.waitForTimeout(200);
+    assert(await page.locator('#setPanelCurrency').isVisible(), 'FX Pre-Flight row opens Settings -> Currency & FX');
+
+    await page.locator('#nav-home').click();
+    await page.waitForTimeout(200);
+    await page.locator('#homeReadinessList .check-row', { hasText: 'Webhook Relay' }).click();
+    await page.waitForTimeout(200);
+    assert(await page.locator('#integPanelWebhooks').isVisible(), 'Webhook Relay Pre-Flight row opens Integrations -> Webhooks & Tunnel');
+
+    // 2. OBS Dock tab lazy-loads live /dock iframe preview
+    await page.locator('#nav-overlay').click();
+    await page.locator('[data-obs-tab="dock"]').click();
+    await page.waitForTimeout(350);
+    const dockSrc = await page.locator('#obsDockLiveFrame').getAttribute('src');
+    assert(dockSrc && dockSrc.includes('/dock?'), `OBS Dock live iframe loads /dock URL (${dockSrc})`);
+
+    // 3. Docked #miniMediaBar sits structurally below .workspace (never position: fixed)
+    const ctl = (action) => fetch(`${eng.base}/api/alerts/control`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+    await ctl('pause');
+    await page.waitForSelector('#miniMediaBar:not([hidden])', { timeout: 4000 });
+    const miniGeo = await page.evaluate(() => {
+      const ws = document.querySelector('.workspace').getBoundingClientRect();
+      const mp = document.getElementById('miniMediaBar');
+      const mpr = mp.getBoundingClientRect();
+      return { pos: getComputedStyle(mp).position, wsBottom: Math.round(ws.bottom), mpTop: Math.round(mpr.top) };
+    });
+    assert(miniGeo.pos !== 'fixed', `Mini player is docked in shell grid (position=${miniGeo.pos})`);
+    assert(miniGeo.wsBottom <= miniGeo.mpTop + 1, `Workspace ends above docked mini player (${miniGeo.wsBottom} <= ${miniGeo.mpTop})`);
+    await ctl('resume');
+
+    // 4. Escape closes #profilePopover and restores focus to #profileMenuBtn
+    await page.locator('#profileMenuBtn').click();
+    await page.waitForSelector('#profilePopover:not([hidden])', { timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    assert(await page.locator('#profilePopover').isHidden(), 'Escape closes profile popover');
+    const focusedBtn = await page.evaluate(() => document.activeElement?.id);
+    eq(focusedBtn, 'profileMenuBtn', 'Focus returns to #profileMenuBtn after Escape');
+
+    // 5. Profile switch resets cross-profile UI state (donoSelectMode, donoSearch)
+    await page.locator('#nav-donations').click();
+    await page.waitForTimeout(200);
+    await page.fill('#donoSearch', 'stale-query');
+    await page.locator('#donoSelectBtn').click();
+    assert(await page.locator('#donoBulkBar').isVisible(), 'Donation select mode active before switch');
+
+    const boot = await (await fetch(`${eng.base}/api/app/bootstrap`)).json();
+    const altProf = (boot.profiles || []).find((p) => p.id !== boot.activeProfile.id);
+    if (altProf) {
+      await page.locator('#profileMenuBtn').click();
+      await page.locator('#popProfileList [data-switch-profile]', { hasText: altProf.name }).click();
+      await page.waitForTimeout(450);
+      eq(await page.locator('#donoSearch').inputValue(), '', 'Profile switch clears stale donoSearch');
+      assert(await page.locator('#donoBulkBar').isHidden(), 'Profile switch exits donoSelectMode');
+      // Switch back to original profile
+      await page.locator('#profileMenuBtn').click();
+      await page.locator('#popProfileList [data-switch-profile]', { hasText: boot.activeProfile.name }).click();
+      await page.waitForTimeout(450);
+    }
+
+    // 6. Responsive widths: zero horizontal overflow & equal-height .split-pane panes
+    await page.locator('#nav-overlay').click();
+    await page.locator('[data-obs-tab="timer"]').click();
+    for (const vp of [{ width: 1024, height: 720 }, { width: 1280, height: 820 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(vp);
+      await page.waitForTimeout(180);
+      const res = await page.evaluate(() => {
+        const sw = document.documentElement.scrollWidth;
+        const cw = document.documentElement.clientWidth;
+        const panes = [...document.querySelectorAll('#obsPanelTimer > .pane')].map((el) => Math.round(el.getBoundingClientRect().height));
+        return { sw, cw, panes };
+      });
+      assert(res.sw <= res.cw + 2, `No horizontal overflow at ${vp.width}x${vp.height} (${res.sw} > ${res.cw})`);
+      assert(res.panes.length === 2 && Math.abs(res.panes[0] - res.panes[1]) <= 2, `Equal-height split panes at ${vp.width}x${vp.height}: ${res.panes.join(' vs ')}`);
+    }
+
+    await ctx.close();
+    return { dockedMiniBar: true, deepLinks: true, obsDockIframe: true, escapePopover: true, profileReset: true, responsiveSplit: true };
+  },
+});
+
+cases.push({
+  id: 'UI12-polish-pro-and-natural-i18n-guards',
+  fn: async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'light' });
+    const page = await ctx.newPage();
+    await page.goto(`${eng.base}/?desktop=1&theme=light`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 5000 });
+    await page.waitForSelector('#appleSplash', { state: 'hidden', timeout: 4000 }).catch(() => {});
+
+    // 1. Light Mode elevated crisp white .home-hero
+    const heroBg = await page.evaluate(() => {
+      document.documentElement.classList.add('no-transition');
+      document.documentElement.dataset.theme = 'light';
+      void document.documentElement.offsetHeight;
+      const bg = getComputedStyle(document.querySelector('.home-hero')).backgroundColor;
+      requestAnimationFrame(() => document.documentElement.classList.remove('no-transition'));
+      return bg;
+    });
+    eq(heroBg, 'rgb(255, 255, 255)', 'Light mode .home-hero renders crisp white');
+
+    // 2. Expanded .sidebar-nav .nav-btn has columnGap/gap >= 8px (regression guard against unscoped rail CSS)
+    const navGap = await page.evaluate(() => {
+      document.body.classList.remove('sidebar-collapsed');
+      const cs = getComputedStyle(document.querySelector('.sidebar-nav .nav-btn'));
+      return Math.max(parseFloat(cs.columnGap) || 0, parseFloat(cs.gap) || 0);
+    });
+    assert(navGap >= 8, `Expanded sidebar .nav-btn gap >= 8px (got ${navGap})`);
+
+    // 3. Inline #alTestUrlBtn in Mediashare Rules queues test media cleanly
+    await page.locator('#nav-alerts').click();
+    await page.locator('[data-alert-tab="media"]').click();
+    await page.waitForTimeout(150);
+    await page.fill('#alTestUrlIn', 'https://x.com/creator/status/300');
+    await page.locator('#alTestUrlBtn').click();
+    await page.waitForTimeout(350);
+    await page.locator('[data-alert-tab="queue"]').click();
+    await page.waitForTimeout(200);
+    const qState = await page.evaluate(() => ({
+      now: document.getElementById('alNowCard')?.textContent || '',
+      upNext: Number(document.getElementById('alUpNextCount')?.textContent || 0),
+    }));
+    assert(qState.now.includes('Test') || qState.upNext > 0, `Inline #alTestUrlBtn queued media (${JSON.stringify(qState)})`);
+
+    // 4. Hotkey input #hkToggle renders Ctrl+Shift+Space (no raw CommandOrControl) and saves/reloads cleanly
+    await page.locator('#nav-settings').click();
+    await page.locator('[data-set-tab="desktop"]').click();
+    await page.waitForTimeout(150);
+    eq(await page.locator('#hkToggle').inputValue(), 'Ctrl+Shift+Space', '#hkToggle displays human-readable shortcut');
+    await page.locator('#saveDesktopBtn').click();
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#appRoot:not([hidden])', { timeout: 5000 });
+    await page.locator('#nav-settings').click();
+    await page.locator('[data-set-tab="desktop"]').click();
+    await page.waitForTimeout(150);
+    eq(await page.locator('#hkToggle').inputValue(), 'Ctrl+Shift+Space', '#hkToggle persists Ctrl+Shift+Space after reload');
+
+    // 5. Natural Indonesian localization: Safety Shield, Mode Ringkas (Compact), zero raw English empty-state leaks
+    const idCheck = await page.evaluate(async () => {
+      const mod = await import('/i18n/index.js');
+      const prev = mod.getLanguage();
+      mod.setLanguage('id');
+      const out = {
+        safetyTab: document.querySelector('[data-alert-tab="safety"]')?.textContent.trim(),
+        compactLbl: document.querySelector('[data-i18n="obs.clockCompact"]')?.textContent.trim(),
+        waitingTxt: mod.t('alerts.waiting'),
+        emptyQ: mod.t('alerts.emptyQueue'),
+        noArchived: mod.t('home.noArchived'),
+        readyTxt: mod.t('status.live'),
+      };
+      mod.setLanguage(prev);
+      return out;
+    });
+    eq(idCheck.safetyTab, 'Safety Shield', 'ID keeps natural Safety Shield');
+    eq(idCheck.compactLbl, 'Mode Ringkas (Compact)', 'ID keeps natural Mode Ringkas (Compact)');
+    eq(idCheck.readyTxt, 'Siap', 'ID status.live uses honest Siap');
+    assert(!idCheck.waitingTxt.includes('Waiting for the next donation'), `ID alerts.waiting translated (${idCheck.waitingTxt})`);
+    assert(!idCheck.emptyQ.includes('Nothing queued.'), `ID alerts.emptyQueue translated (${idCheck.emptyQ})`);
+    assert(!idCheck.noArchived.includes('No archived session yet'), `ID home.noArchived translated (${idCheck.noArchived})`);
+
+    // 6. Finance Overview renders non-zero deduction bar and matching .fin-leg-dot legend dots
+    await page.locator('#nav-finance').click();
+    await page.locator('[data-fin-tab="overview"]').click();
+    await page.waitForTimeout(250);
+    const finCheck = await page.evaluate(() => ({
+      barVisible: Boolean(document.querySelector('.fin-split-bar') && !document.querySelector('.fin-split-bar').hidden),
+      dots: document.querySelectorAll('.fin-leg-dot').length,
+      cutBadge: document.getElementById('finCutBadge')?.textContent || '',
+    }));
+    assert(finCheck.dots >= 4, `Finance deduction legend renders matching .fin-leg-dot dots (got ${finCheck.dots})`);
+    assert(finCheck.barVisible || finCheck.cutBadge.includes('%'), `Finance Overview bar/badge ready (${JSON.stringify(finCheck)})`);
+
+    await ctx.close();
+    return { heroBg, navGap, hk: 'Ctrl+Shift+Space', idCheck, finCheck };
   },
 });
 
